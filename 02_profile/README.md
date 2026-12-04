@@ -143,17 +143,130 @@ receivers:
 
 ---
 
+## 四、泛化实测：把系统指向 `aiops-lab`（2026-12-02）
+
+目标：**不改一行代码**，只换一份 `profile-lab.yaml`，让它盯另一个命名空间。
+
+### 结论：代码层成立，但有三个前提
+
+| # | 前提 | 实测现象 | 处理 |
+|---|---|---|---|
+| 1 | **RBAC** | 诊断身份是 `system:serviceaccount:aiops-v2:aiops-healer`，读 aiops-lab 直接 `Forbidden: cannot list pods` | 加只读 `Role/RoleBinding`（见 `lab-rbac.yaml`） |
+| 2 | **指标前缀与标签风格** | v1 应用指标是 `aiinfer_`（不是 `aiops2_`），且**没有 `role` 标签**，只有 `pod` | profile 支持 `metrics.prefix` + `metrics.selector: pod` |
+| 3 | **埋点覆盖** | v1 应用**没有** `requests_total` / `latency_seconds_bucket` / `queue_depth` / `inflight` | 前端 QPS、延迟分位、队列三项**无法测量** |
+
+### 换 profile 后各工具的真实返回
+
+```
+① 默认 profile（aiops-v2 / v2 应用）
+  get_traffic          qps=0.0   err5xx=0.0
+  get_latency          p50=None  p99=None
+  get_pods             3 个 Pod
+  get_cache            available=True
+
+② profile-lab.yaml（aiops-lab / v1 应用）
+  get_traffic          qps=None  err5xx=None     ← 指标不存在
+  get_latency          p50=None  p99=None        ← 指标不存在
+  get_queue            peak=None                 ← 指标不存在
+  get_pods             3 个 Pod                  ← 开 RBAC 后正常
+  get_cache            available=True            ← 正常
+```
+
+### 系统在这种环境里的表现（这才是重点）
+
+判据没有把"没埋指标"读成"没流量"，而是：
+
+```
+结论      : 证据不足
+直接原因  : get_traffic/get_latency/get_queue/get_backend_latency 全部
+            metric_available=false（qps=null、p99_ms=null…）
+缺失证据  :
+  · 前端请求量/错误率埋点（aiinfer_requests_total）缺失，无法确认是否真有 5xx
+  · 前端延迟直方图（aiinfer_latency_seconds_bucket）缺失，无法区分整体变慢与少数慢请求
+  · 队列深度指标（aiinfer_queue_depth）缺失，无法判断是否排队积压
+  · 后端 ai-backend 延迟与失败率缺失，无法做前后端 P99 跨层对齐
+```
+
+为此给 `get_traffic` / `get_latency` / `get_queue` 都加了 `metric_available` 与说明文字。
+
+### 权限墙在新命名空间依旧生效
+
+```
+precheck(rollout_restart, ai-infer) → True（只读，能过）
+apply(rollout_restart, ai-infer)    → ⛔ 权限墙拒绝
+  "cannot patch resource deployments in namespace aiops-lab"
+  （被拒说明：当前身份没有该权限…不要原样重试——改用只读诊断…）
+```
+
+⭐ 也就是说：**profile 换了环境，权限边界不会跟着松**。要允许动手，必须显式给那个命名空间加写权限。
+
+### 要在 lab 上真正跑通闭环，还差什么
+
+| 缺口 | 说明 |
+|---|---|
+| 给 v1 应用补前端埋点 | 至少 `requests_total`、`latency_seconds_bucket`（带 status 标签） |
+| 或把 lab 升级成 v2 应用 | 直接复用现有指标契约 |
+| 写权限 | `deployments patch` / `pods delete` / `services patch`，按需单独授 |
+
 ---
 
-## 四、换环境的三个前提（实测得出）
+## 五、专用实验命名空间 `aiops-exp`（推荐做法）
 
-换一份 profile 指向另一个命名空间时，代码不用改，但要先满足：
+> **`aiops-lab` 是 V1（毕设），不可动。** 实验一律用 `aiops-exp`。
+
+| | 用途 | 能不能动 |
+|---|---|---|
+| `aiops-v2` | 演示 / 日常值班 | 可以，但别留脏状态 |
+| `aiops-lab` | **V1 毕设**，以后可能要交源码 | ❌ **不要动**（曾误加过的 RBAC 已撤回） |
+| `aiops-exp` | 泛化实验 / 新动作 / 破坏性测试 | ✅ 随便折腾 |
+
+### 建法（已落地）
+
+```bash
+# 1) 命名空间 + 应用（与 aiops-v2 同构，只换 namespace 与 NodePort）
+kubectl apply -f 02_app_v4/k8s/aiops-exp.yaml     # namespace=aiops-exp, NodePort=30092
+
+# 2) 权限（读 + 动作所需写；越界到 aiops-lab 仍是 no）
+kubectl apply -f 02_profile/exp-rbac.yaml
+
+# 3) 用它跑
+AIOPS2_PROFILE=/root/aiops2/profile-exp.yaml aiops2 diagnose
+```
+
+### 全链路实测（2026-12-02 23:07）
+
+```
+① 工具（换 profile 后）
+   NS: aiops-exp | prefix: aiops2_ | 选择器: role="infer"
+   traffic qps=0.0 available=True | latency available=True | queue available=True
+   pods 3 个
+
+② 在 exp 注入 wrong-image
+   exp: ai-infer-786f84f57d-5fvt6  0/1 ErrImagePull
+   v2 : 3 个 Pod 全部 Running，镜像仍是 v8        ← 隔离成立
+   exp 镜像 = nonexistent-v0 | v2 镜像 = v8
+
+③ 诊断（针对 exp）
+   verdict=启动失败-镜像 / level=根本原因 / 机制验证=是
+   证据源：metrics, events, topology
+
+④ 还原
+   exp 回到 2 个 Running
+```
+
+### ⚠️ 第 4 个接入前提：请求驱动的指标需要有流量
+
+同一个镜像、同一份配置，新命名空间刚起来时只有 **17 个指标**（cache / inject / memory / backend），
+`requests_total`、`latency_seconds_bucket`、`queue_depth`、`inflight` 这 8 个是
+**请求驱动**的：没有请求就不会被创建。
+
+实测：给 `:30092` 打 20 个请求后，指标数 17 → 25，`available` 才变 true。
+
+**所以接入新环境的检查清单是四条**：
 
 | # | 前提 | 怎么验 |
 |---|---|---|
-| 1 | **只读 RBAC** | 用诊断身份 `kubectl auth can-i list pods -n <ns>` |
-| 2 | **指标契约** | 该环境要暴露 `<prefix>requests_total` / `latency_seconds_bucket` / `queue_depth`，且前后端可区分（`role` 标签，或 `metrics.selector: pod`） |
-| 3 | **先有流量** | 请求驱动的指标没流量就不会被创建，`metric_available=false` |
-
-工具会把这三件事如实报出来（`metric_available` / `freshness.exists`），
-判据据此降级为「证据不足」，而不是把「看不见」当成「正常」。
+| 1 | 只读 RBAC | `kubectl auth can-i list pods -n <ns>`（用诊断身份） |
+| 2 | 指标前缀 / 标签风格 | `profile.yaml` 里 `metrics.prefix` 与 `metrics.selector` |
+| 3 | 埋点覆盖 | `get_traffic/get_latency/get_queue` 的 `metric_available` |
+| 4 | **先有流量** | 打几个请求再诊断，否则性能类指标不存在 |
