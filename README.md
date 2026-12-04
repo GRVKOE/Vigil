@@ -1,220 +1,180 @@
-# AIOps RCA · 个人级云原生值班助手
+<h1 align="center">AIOps RCA</h1>
 
-> 一个人在管一套 K8s 集群时，会漏掉那些"不致命的慢"和"半夜起来看一眼就好"的故障。
-> 这个项目就是为这种情况写的：**它盯着、它查、它出方案，人批准。**
+<p align="center">
+  <strong>集群里的事，交给它盯。</strong>
+</p>
 
-不是平台，不是 SaaS，不做多租户——**一个人的值班助手**。
+<p align="center">
+  <img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="许可证" />
+  <img src="https://img.shields.io/badge/kubernetes-k3s-informational.svg" alt="Kubernetes" />
+  <img src="https://img.shields.io/badge/python-3.9%2B%20%C2%B7%20no%20deps-informational.svg" alt="Python" />
+</p>
 
----
+<p align="center">
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#怎么用">怎么用</a> ·
+  <a href="#架构">架构</a> ·
+  <a href="docs/">文档</a> ·
+  <a href="https://github.com/GRVKOE/AIOps-rac/issues">反馈问题</a>
+</p>
 
-## 它做什么
+一个跑在 K8s 上的值班助手。每 30 秒巡检一次，发现异常就跨指标、日志、链路、事件取证，判出结论，生成处置计划。
 
-| 能力 | 说明 |
-|---|---|
-| **巡检** | 每 30 秒看流量/延迟/队列；发现疑似后等 150 秒确认，再唤醒模型做完整诊断（避免为一秒钟的抖动烧钱） |
-| **诊断** | 跨四类证据取证：指标、日志、链路、事件 + 拓扑；结论必须能引用证据 |
-| **出计划** | 结论 → 候选动作 → 前置检查 → 计划（等人批准，脚本永不自己动手） |
-| **执行与验证** | 批准后执行，再验证是否真的修好；不满意可以撤销 |
-| **审计** | 每次诊断/批准/执行/撤销都落审计流水，可查"谁在什么时候做了什么" |
+计划要人批准才执行——它不会自己动手。
 
-### 它明确**不**做的事
+- **日常小故障能闭环**：镜像写错、探针配错、选择器写错、Pod 卡住……判出来、给出动作、你点一下就行，不用自己去翻日志。
+- **大故障时退成参谋**：异常一多只做聚合和定位，报告震中与影响面，不再动手。风暴里错一步的代价比慢一步大。
+- **证据不够就说不知道**：21 个结论里有「证据不足」这个出口。没把握时拒答，不编根因。
+- **换集群只改一个文件**：命名空间、工作负载、阈值、数据源都在 `profile.yaml`，代码不动。
 
-| 不做 | 为什么 |
-|---|---|
-| 大故障时自动处置 | 风暴时错一步的代价高于慢一步 → **降级为参谋**：只聚合、只报告震中，不动手 |
-| 承诺"根因唯一正确" | 只能证明"结论有证据支持"，不能证明它就是真相 |
-| 替代 SRE | 日常小故障自动闭环；大故障把人的时间从"找问题"挪到"做决策" |
-| 多用户 / 角色 / 双人复核 | 个人工具，一份实例一个人 |
+![真实面板：巡检状态、待批计划、最近事件](image/panel.png)
 
----
+_真实运行截屏，实验集群数据。_
+
+## 怎么用
+
+### 让它自己盯
+
+起 `aiops-watch` 就不用管了。它按 30 秒一轮看流量、延迟、队列，疑似异常先等 150 秒确认，再调模型诊断——不为一次抖动烧钱。
+
+出结论后落成计划，推到手机；你回家打开面板批复即可。
+
+### 命令行
+
+```bash
+aiops2 status                  # 巡检状态、待批计划
+aiops2 diagnose --plan         # 立刻诊断并出计划
+aiops2 show 5494               # 看证据
+aiops2 approve 5494 --yes      # 批准（T2 动作要打确认词）
+aiops2 verify 5494             # 验证是否真的修好
+aiops2 undo 5494               # 不满意就撤回
+```
+
+### 面板
+
+`http://<node>:8787/` —— 巡检状态、待批计划、最近事件、日志检索、审计流水、演练注入、运维参数。
+
+所有写操作要令牌；T2 动作要打确认词。读操作开放。
+
+### 给别的 Agent 用（MCP）
+
+```bash
+python3 10_mcp/mcp_server.py     # stdio
+```
+
+19 个工具，全部只读。`approve` / `run` 故意不暴露——外部 Agent 能看、能提议，不能替你按下按钮。
 
 ## 架构
 
 ```
-              ┌──────────── 观测 ────────────┐
-   Prometheus │ Tempo(链路) │ ES(日志) │ K8s events
-              └──────────────┬───────────────┘
-                             ▼
-     ┌───────────────────────────────────────────┐
-     │ 07_trigger/watch.py   巡检（30s 一轮）      │
-     │   IDLE → SUSPECT(150s 确认) → DIAGNOSING   │
-     │        → COOLDOWN → IDLE                   │
-     └───────────────┬───────────────────────────┘
-                     ▼
-     ┌───────────────────────────────────────────┐
-     │ 04_agent/agent2.py    取证 + 判据 + 结论    │
-     │   15 个证据工具 · 21 个结论枚举 · 拒答机制   │
-     └───────────────┬───────────────────────────┘
-                     ▼
-     ┌───────────────────────────────────────────┐
-     │ 06_selfheal/heal.py   计划状态机 + 硬闸门   │
-     │   pending→approved→executed→verified       │
-     │   T1 自动档 / T2 需打确认词 / 可撤销        │
-     └───────────────┬───────────────────────────┘
-                     ▼
-     ┌───────────────────────────────────────────┐
-     │ 三个入口：CLI（aiops2）· 网页（8787）· MCP  │
-     └───────────────────────────────────────────┘
+Prometheus · Tempo · Elasticsearch · K8s events
+                    │
+                    ▼
+     07_trigger/watch.py      巡检状态机
+        IDLE → SUSPECT(150s) → DIAGNOSING → COOLDOWN
+                    │
+                    ▼
+     04_agent/agent2.py       取证 + 判据
+        15 个证据工具 · 21 个结论 · 拒答
+                    │
+                    ▼
+     06_selfheal/heal.py      计划状态机 + 硬闸门
+        pending → approved → executed → verified
+                    │
+                    ▼
+     CLI · 面板 · MCP
 ```
 
----
+三个约束写死在代码里：
 
-## 核心主张
+| 约束 | 做法 |
+|---|---|
+| 计划先行 | 模型只能生成计划，不能直接调 K8s API |
+| 权限给程序不给模型 | 诊断身份只读；写动作走白名单，T1/T2 分级 |
+| 证据可核验 | 每条结论带 `cause_evidence`，能点开原文 |
 
-> **单一维度的分位数统计不足以判别故障类型，必须跨维度取证。**
->
-> 决策树的本质是"跨维度取证的顺序"，而不是"一套阈值"。
->
-> 当证据不足以支撑根本原因时，系统应当**拒答**，而不是臆造。
+## 判据
 
----
+21 个结论，按"能不能自动修"分三档：
 
-## 三个设计选择
+| 档 | 结论 | 处置 |
+|---|---|---|
+| 自动 | 启动失败-镜像/崩溃、就绪失败、发布卡住、服务发现失效、服务报错、队列积压、依赖劣化、少数慢请求、整体变慢 | T1 或 T2 动作，人批后执行 |
+| 只出建议 | 启动失败-配置、调度失败、服务不可用-无副本、网络-延迟/丢包/分区、DNS-解析失败、资源竞争 | 写清为什么该人做，不动手 |
+| 不出计划 | 未见异常、未见异常-无流量、证据不足 | 直接结束 |
 
-### 1. 计划先行，人批准才动手
+动作只有 5 个：`reset_inject`、`rollout_restart`、`rollout_undo`、`patch_selector`、`delete_pod`。
 
-模型不直接调 K8s API。它只能生成**计划**：
-
-```
-pending → approved → executed → verified
-```
-
-- **T1**（低风险，如重置应用内注入）：一条命令即可
-- **T2**（改 Deployment/Service/Pod）：必须**打出确认词**
-- 计划 60 分钟过期；执行前重新校验前置条件
-
-### 2. 权限只给程序，不给模型
-
-诊断身份是只读 ServiceAccount；写动作走另一套受控路径。
-模型能"说"，不能"做"——所有副作用都由代码里的白名单动作执行。
-
-### 3. 环境画像驱动，换集群不改代码
-
-```yaml
-# profile.yaml
-namespace: aiops-v2
-workloads:
-  frontend: {app: ai-infer, role: infer, service: ai-infer-nodeport}
-  backend:  {app: ai-backend, role: backend, service: ai-backend}
-thresholds: {p99_ms: 400, p50_ms: 100, queue_depth: 20}
-backends:  {prometheus: "...", es: "...", es_index: "k8s-logs-*"}
-```
-
-换一个命名空间/应用，**只改这个文件**（工具、动作、判据提示词全部跟着换）。
-
----
+`scale_up` 故意没做——副本数不该由系统猜。
 
 ## 快速开始
 
-### 前置
-
-- K8s（本项目在 k3s v1.36 上开发）
-- Prometheus（含 node-exporter 与 cadvisor）
-- Tempo 或任意 OTLP trace 后端
-- Elasticsearch（日志，可选）
-
-### 安装
+前置：K8s（k3s 上开发）、Prometheus（含 node-exporter、cadvisor）、Tempo 或任意 OTLP 后端、Elasticsearch（可选）。
 
 ```bash
-# 1. 代码放到 /root/aiops2（路径可改，但脚本默认这个）
-git clone <this-repo> /root/aiops2
+git clone https://github.com/GRVKOE/AIOps-rac /root/aiops2
+cd /root/aiops2
 
-# 2. 填画像与凭据
+# 画像与凭据
 cp 02_profile/profile.yaml /root/aiops2/profile.yaml
-cp .env.example /root/aiops2/notify.env     # 通知凭据（可选）
+cp .env.example /root/aiops2/notify.env      # 通知通道，可选
 
-# 3. 部署应用（示例服务，可换成你自己的）
-kubectl apply -f deploy/aiops-v2.yaml
-
-# 4. 授只读权限给诊断身份
+# 示例服务 + 权限
+kubectl apply -f deploy/k8s/aiops-v2.yaml
 kubectl apply -f 09_rbac/
 
-# 5. 起巡检与面板
+# 起服务
 systemctl enable --now aiops-watch aiops-panel
 
-# 6. 验收
-python3 tools/check_contract.py     # 契约自检（结论/工具/动作是否对齐）
-aiops2 status                       # 巡检状态与待批计划
+# 自检
+python3 tools/check_contract.py               # 结论/工具/动作是否对齐
+aiops2 status
 ```
 
-### 用
+`profile.yaml` 是唯一需要按环境改的文件：
 
-```bash
-aiops2 diagnose --plan     # 立刻诊断并出计划
-aiops2 plans               # 看待批
-aiops2 show <id>           # 看详情与证据
-aiops2 approve <id>        # 批准（T2 需要确认词）
-aiops2 verify <id>         # 验证是否真的修好
-aiops2 undo <id>           # 撤销
+```yaml
+namespace: aiops-v2
+workloads:
+  frontend: {app: ai-infer,  role: infer,   service: ai-infer-nodeport}
+  backend:  {app: ai-backend, role: backend, service: ai-backend}
+thresholds: {p99_ms: 400, p50_ms: 100, queue_depth: 20}
+backends:  {prometheus: "http://127.0.0.1:30090", es: "http://127.0.0.1:9200"}
 ```
 
-网页面板：`http://<node>:8787/`
+## 实测
 
----
+在这套实验环境、用 deepseek-chat 跑出来的：
 
-## 实测数据
+| 测试 | 结果 |
+|---|---|
+| 32 轮 soak（3 类故障轮换） | 检出 83%，误报 0 |
+| 暗题（未参与调参的 3 题） | 修正后 3/3 |
+| evals2（7 题 × 3 次） | 95.0 / 100 |
+| 故障库批跑（27 场 / 108 阶段） | 78% |
 
-> ⚠️ 以下数字都是**在这套实验环境、用 deepseek-chat** 测出来的，换模型/换环境不可直接比较。
+换模型或换环境不可直接比较。
 
-| 测试 | 结果 | 口径 |
-|---|---|---|
-| 32 轮 soak（3 类故障轮换） | **检出 83%，误报 0** | 每轮注入→等待→诊断 |
-| 暗题（未参与调参的 3 题） | 修正后 **3/3** | 见 `docs/05_暗题评测报告.md` |
-| evals2（7 题 × 3 次） | **95.0 / 100** | 加分/扣分/红线，结论错封顶 60 |
-| 故障库批跑（27 场 / 108 阶段） | **78%** | 见 `docs/` 内报告 |
+## 已知限制
 
----
+- 21 个结论里实际验证过约 12 个；**资源竞争在本实验环境（2 核节点、I/O 型应用）复现不了**，只算"已实现、未验证"。
+- 不看数据层：Redis / MySQL / MQ 只有浅层指标，判不了"依赖的数据库慢了"。
+- 一份实例盯一个命名空间。
+- 诊断把日志和指标发给云端模型，敏感环境要先接本地模型或脱敏。
+- 没有 HA，巡检是单进程。实验原型，别直接上生产。
 
-## 已知限制（重要）
+## 文档
 
-1. **判据验证不完整**：21 个结论里实际验证过的约 12 个；资源竞争类在本实验环境（2 核节点 + I/O 型应用）**无法复现**。
-2. **不看数据层**：Redis/MySQL/MQ 只有浅层指标，判不了"依赖的数据库慢了"。
-3. **单命名空间**：一份实例盯一个环境。
-4. **只支持 5 个动作**：`reset_inject` / `rollout_restart` / `rollout_undo` / `patch_selector` / `delete_pod`。`scale_up` 故意不做——副本数不该由系统猜。
-5. **云模型依赖**：诊断把日志/指标发给云端模型。敏感环境请先接本地模型或脱敏。
-6. **实验原型**：没有 HA，没有多副本，别直接用在生产。
-
----
-
-## 目录
-
-```
-01_tracing/    Tempo 配置
-02_profile/    环境画像（profile.yaml）+ 加载器
-04_agent/      诊断代理：取证、判据、结论（agent2.py / aiops2_tools.py）
-06_selfheal/   计划状态机、动作库、硬闸门
-07_trigger/    巡检（watch.py）、评测（evals2.py）
-08_console/    网页值班台（8787）
-09_rbac/       权限清单（只读诊断身份 + 动作白名单）
-10_mcp/        MCP server（给别的 agent 用，19 个工具）
-11_fault_atlas/ 故障分类与校验
-12_chaos/      Chaos Mesh 故障场景
-13_atlas/      故障类型学（taxonomy）
-deploy/        示例应用清单
-docs/          设计文档与评测报告
-tools/         契约/漂移自检
-```
-
----
-
-## 设计文档
-
-- [判据体系与动作库](docs/01_判据体系与动作库.md) — 21 个结论怎么来的
-- [证据可见性矩阵](docs/00_证据可见性矩阵_真实故障.md) — 每类故障能看到什么、看不到什么
-- [控制力：可见/可中断/可撤销](docs/09_控制力_可见可中断可撤销.md)
-- [盲区盘点 · 方法论](docs/14_盲区盘点_A_方法论.md)
+- [判据体系与动作库](docs/01_判据体系与动作库.md)
+- [证据可见性矩阵](docs/00_证据可见性矩阵_真实故障.md)
+- [控制力：可见 / 可中断 / 可撤销](docs/09_控制力_可见可中断可撤销.md)
 - [大故障：降级与震中定位](docs/15_大故障_降级与震中定位.md)
-- [盲区盘点 · 产品与合规](docs/16_盲区盘点_C_产品与合规.md)
-
----
-
-## 许可
-
-[Apache License 2.0](LICENSE)。版权与归属见 [NOTICE](NOTICE)。
-
-> 选 Apache-2.0 而不是 MIT：它显式授予专利许可，对可能被公司内部使用的工具更清楚。
+- [盲区盘点](docs/14_盲区盘点_A_方法论.md)
 
 ## 安全
 
-这是**实验室原型**，默认只读。请先读 [SECURITY.md](SECURITY.md)，
-**不要**把面板暴露到公网。
+实验室原型，默认只读。**不要把面板暴露到公网**，先读 [SECURITY.md](SECURITY.md)。
+
+## 许可
+
+[Apache License 2.0](LICENSE)，版权与归属见 [NOTICE](NOTICE)。
