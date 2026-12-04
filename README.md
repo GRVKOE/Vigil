@@ -1,7 +1,11 @@
-<h1 align="center">AIOps RCA</h1>
+<h1 align="center">Vigil</h1>
 
 <p align="center">
   <strong>集群里的事，交给它盯。</strong>
+</p>
+
+<p align="center">
+  基于 LLM Agent 的云原生故障根因分析与自愈系统
 </p>
 
 <p align="center">
@@ -66,24 +70,9 @@ python3 10_mcp/mcp_server.py     # stdio
 
 ## 架构
 
-```
-Prometheus · Tempo · Elasticsearch · K8s events
-                    │
-                    ▼
-     07_trigger/watch.py      巡检状态机
-        IDLE → SUSPECT(150s) → DIAGNOSING → COOLDOWN
-                    │
-                    ▼
-     04_agent/agent2.py       取证 + 判据
-        15 个证据工具 · 21 个结论 · 拒答
-                    │
-                    ▼
-     06_selfheal/heal.py      计划状态机 + 硬闸门
-        pending → approved → executed → verified
-                    │
-                    ▼
-     CLI · 面板 · MCP
-```
+![Vigil 架构：观测源 → 巡检 → 诊断 → 计划 → 入口，右侧是人始终在环](image/architecture.png)
+
+_图源在 `image/make_architecture.py`，改流程重跑一次就行。_
 
 三个约束写死在代码里：
 
