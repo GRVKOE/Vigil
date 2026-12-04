@@ -210,7 +210,9 @@ tools/         契约/漂移自检
 
 ## 许可
 
-MIT。见 [LICENSE](LICENSE)。
+[Apache License 2.0](LICENSE)。版权与归属见 [NOTICE](NOTICE)。
+
+> 选 Apache-2.0 而不是 MIT：它显式授予专利许可，对可能被公司内部使用的工具更清楚。
 
 ## 安全
 
