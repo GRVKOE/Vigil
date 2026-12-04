@@ -14,7 +14,7 @@
   <a href="#它是怎么工作的">怎么工作</a> ·
   <a href="#一次真实的诊断">一次真实诊断</a> ·
   <a href="docs/">文档</a> ·
-  <a href="https://github.com/GRVKOE/AIOps-rac/issues">反馈</a>
+  <a href="https://github.com/GRVKOE/Vigil/issues">反馈</a>
 </p>
 
 ---
@@ -75,7 +75,7 @@
 前置：K8s（k3s 上开发）、Prometheus（含 node-exporter、cadvisor）、Tempo 或任意 OTLP 后端、Elasticsearch（可选）。
 
 ```bash
-git clone https://github.com/GRVKOE/AIOps-rac /root/aiops2
+git clone https://github.com/GRVKOE/Vigil /root/aiops2
 cd /root/aiops2
 
 cp 02_profile/profile.yaml /root/aiops2/profile.yaml   # 画像
