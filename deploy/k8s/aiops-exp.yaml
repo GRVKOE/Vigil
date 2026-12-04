@@ -1,0 +1,230 @@
+# 实验命名空间：和 aiops-lab（V1/毕设）完全隔离，也不影响 aiops-v2（演示环境）
+# 用途：泛化实验、新动作验证、破坏性测试
+# 与 aiops-v2 的差别只有：namespace=aiops-exp、NodePort=30092
+# aiops-v2：v2 的被运维对象（OpenTelemetry 链路追踪 + 结构化日志 + 指标前缀隔离）
+#
+# ⚠️ 铁律：本文件**不涉及 aiops-lab**。
+#   v1 的 ai-infer / ai-backend 在 aiops-lab 里原样保留，镜像仍是 ai-infer:v3。
+#   v2 用新命名空间 + 新镜像，两者完全隔离。
+#
+# ⚠️ 编辑注意：本文件含中文注释，是 UTF-8。
+#   **绝对不要用 PowerShell 的 Get-Content/Set-Content 改写它** ——
+#   PowerShell 会把 UTF-8 当 GBK 读，中文会吃掉后面的换行和字符，
+#   导致 "注释行把下一行 - name: 吞掉"、环境变量互相覆盖的严重错误。
+#   （这次就是这么把 METRIC_PREFIX 弄成了 BACKEND_URL 的值，Pod 直接 CrashLoop）
+#   请用编辑器直接改，或用 write/edit 类工具。
+#
+# 与 v1 清单的差异：
+#   1. namespace            aiops-lab  -> aiops-v2
+#   2. image                ai-infer:v3 -> ai-infer:v8
+#   3. BACKEND_URL          指向 aiops-v2 内的 ai-backend
+#   4. 新增 OTEL_* 环境变量  指向 tracing 命名空间的 Tempo
+#   5. 新增 METRIC_PREFIX    指标名前缀隔离，避免污染 v1 的 aiinfer_*
+#   6. 新增 SLOW_LOG_MS      只有慢请求才写结构化日志
+#   7. NodePort             30088(v1 已占) -> 30089
+#   8. 内存上限             192Mi -> 256Mi（OTel SDK 需要更多头部空间）
+#   9. labels 加 version=v2
+#  10. 不打 selfheal 标签：v1 的 actuator 写死只操作 aiops-lab，碰不到这里
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aiops-exp
+  labels:
+    purpose: aiops-lab-v2
+    version: v2
+---
+# ============ 模拟模型后端（依赖） ============
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-backend
+  namespace: aiops-exp
+  labels:
+    app: ai-backend
+    version: v2
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ai-backend
+  template:
+    metadata:
+      labels:
+        app: ai-backend
+        version: v2
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: ai-backend
+          image: 192.168.2.128:5000/ai-infer:v8
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ROLE
+              value: "backend"
+            - name: METRIC_PREFIX
+              value: "aiops2_"
+            - name: SLOW_LOG_MS
+              value: "100"
+            - name: ADMIN_TOKEN
+              value: "aiops"
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://tempo.tracing.svc.cluster.local:4317"
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            - name: OTEL_SERVICE_NAME
+              value: "ai-backend"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "deployment.environment=lab,k8s.namespace.name=aiops-v2"
+          ports:
+            - containerPort: 8000
+          resources:
+            requests: { cpu: "50m", memory: "64Mi" }
+            limits:   { cpu: "500m", memory: "256Mi" }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8000 }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8000 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-backend
+  namespace: aiops-exp
+  labels:
+    app: ai-backend
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8000"
+    prometheus.io/path: "/metrics"
+spec:
+  selector:
+    app: ai-backend
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+# ============ 推理网关（被运维主体） ============
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-infer
+  namespace: aiops-exp
+  labels:
+    app: ai-infer
+    version: v2
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: ai-infer
+  template:
+    metadata:
+      labels:
+        app: ai-infer
+        version: v2
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: ai-infer
+      containers:
+        - name: ai-infer
+          image: 192.168.2.128:5000/ai-infer:v8
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ROLE
+              value: "infer"
+            - name: METRIC_PREFIX
+              value: "aiops2_"
+            - name: SLOW_LOG_MS
+              value: "100"
+            # 末尾的 "." 是绝对域名，绕开 ndots:5（见 ai_infer.py 的 [FIX-2]）
+            - name: BACKEND_URL
+              value: "http://ai-backend.aiops-v2.svc.cluster.local.:8000"
+            - name: ADMIN_TOKEN
+              value: "aiops"
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://tempo.tracing.svc.cluster.local:4317"
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            - name: OTEL_SERVICE_NAME
+              value: "ai-infer"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "deployment.environment=lab,k8s.namespace.name=aiops-v2"
+          ports:
+            - containerPort: 8000
+          resources:
+            requests: { cpu: "50m", memory: "64Mi" }
+            limits:   { cpu: "500m", memory: "256Mi" }
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8000 }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8000 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-infer
+  namespace: aiops-exp
+  labels:
+    app: ai-infer
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8000"
+    prometheus.io/path: "/metrics"
+spec:
+  selector:
+    app: ai-infer
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+# 对外入口：v1 占用了 30088，v2 用 30089
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-infer-nodeport
+  namespace: aiops-exp
+  labels:
+    app: ai-infer
+spec:
+  type: NodePort
+  selector:
+    app: ai-infer
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+      nodePort: 30092

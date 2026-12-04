@@ -1,0 +1,49 @@
+# Chaos Mesh 安装值（本集群专用）
+#
+# 设计取舍：
+#  · 镜像走 ghcr.io —— docker.io 的国内加速对 chaos-mesh 返回 403（不在白名单），ghcr 能拉
+#  · chaosDaemon 必须用 k3s 的 containerd socket（默认值是 docker.sock，本集群没有）
+#  · controllerManager 副本数 1（chart 默认 3，2 节点小集群跑不动）
+#  · controllerManager 与 dnsServer 钉到 web02（web01 内存更紧）
+#  · 不装 dashboard（少一个 500Mi 的 Grafana 邻居）与内置 Prometheus
+#  · dnsServer 打开：后面要做 DNSChaos
+
+images:
+  registry: ghcr.io
+  tag: v2.8.9
+
+controllerManager:
+  replicaCount: 1
+  nodeSelector:
+    kubernetes.io/hostname: web02
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+
+chaosDaemon:
+  runtime: containerd
+  socketPath: /run/k3s/containerd/containerd.sock
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+dnsServer:
+  create: true
+  nodeSelector:
+    kubernetes.io/hostname: web02
+
+dashboard:
+  create: false
+
+prometheus:
+  create: false
+
+bpfki:
+  create: false

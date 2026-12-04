@@ -1,0 +1,117 @@
+# ============================================================================
+# 角色词汇表（roles）—— 场景里只允许引用这里的名字
+#
+# 为什么要有它：
+#   场景（catalog/*.yaml）必须能在任何环境跑，所以不能写真实服务名（例如某个具体业务的服务名）。
+#   场景只写角色（service.frontend），真实映射在 bindings/<env>.yaml。
+#
+# lint_atlas.py 会检查：catalog 里引用的每个角色都必须在这里登记。
+# ============================================================================
+version: 1
+updated: 2026-12-01
+
+roles:
+  # ---------------- 应用层 ----------------
+  service.frontend:
+    desc: 承接外部流量的前端服务
+    binding_fields: [namespace, selector]
+    evidence: [app.log, app.metric, app.trace, k8s.pod, k8s.endpoint]
+    examples: [orders-api, checkout-web]
+
+  service.backend:
+    desc: 被前端调用的后端服务
+    binding_fields: [namespace, selector]
+    evidence: [app.log, app.trace, k8s.pod]
+
+  service.worker:
+    desc: 异步消费者/后台任务
+    binding_fields: [namespace, selector]
+    evidence: [app.log, dep.mq, k8s.pod]
+
+  # ---------------- 依赖层 ----------------
+  dep.db:
+    desc: 关系型数据库
+    binding_fields: [host, port, kind]
+    evidence: [dep.db, net.transport]
+    examples: [mysql, postgres]
+
+  dep.cache:
+    desc: 缓存
+    binding_fields: [host, port, kind]
+    evidence: [dep.cache]
+    examples: [redis, memcached]
+
+  dep.mq:
+    desc: 消息队列
+    binding_fields: [host, port, kind]
+    evidence: [dep.mq]
+    examples: [kafka, rabbitmq, nats]
+
+  dep.coord:
+    desc: 分布式协调/选主
+    binding_fields: [host, port, kind]
+    evidence: [dep.coord]
+    examples: [etcd, zookeeper]
+
+  # ---------------- K8s 平台 ----------------
+  k8s.ingress:
+    desc: 入口网关/Ingress Controller
+    binding_fields: [namespace, selector]
+    evidence: [net.gateway, k8s.endpoint]
+
+  k8s.coredns:
+    desc: 集群 DNS
+    binding_fields: [namespace, selector]
+    evidence: [net.dns]
+
+  k8s.registry:
+    desc: 镜像仓库
+    binding_fields: [url]
+    evidence: [k8s.event, k8s.pod]
+
+  k8s.apiserver:
+    desc: API 服务器
+    binding_fields: [endpoint]
+    evidence: [k8s.controlplane]
+
+  k8s.scheduler:
+    desc: 调度器
+    binding_fields: [namespace, selector]
+    evidence: [k8s.controlplane, k8s.pod]
+
+  k8s.kubelet:
+    desc: 节点代理
+    binding_fields: [node]
+    evidence: [k8s.node, k8s.controlplane]
+
+  k8s.runtime:
+    desc: 容器运行时
+    binding_fields: [node, socket]
+    evidence: [k8s.runtime]
+
+  # ---------------- 基础设施 ----------------
+  node.worker:
+    desc: 工作节点
+    binding_fields: [name, labels]
+    evidence: [k8s.node]
+
+  node.controlplane:
+    desc: 控制面节点
+    binding_fields: [name]
+    evidence: [k8s.node, k8s.controlplane]
+
+  # ---------------- 交付链路 ----------------
+  cicd.pipeline:
+    desc: CI/CD 流水线
+    binding_fields: [provider, repo]
+    evidence: [cicd.pipeline]
+
+# 角色之间允许的关系（用于组合故障的合法性检查）
+relations:
+  - [service.frontend, service.backend, calls]
+  - [service.frontend, dep.db, uses]
+  - [service.frontend, dep.cache, uses]
+  - [service.backend, dep.db, uses]
+  - [service.worker, dep.mq, consumes]
+  - [service.frontend, k8s.ingress, exposed_by]
+  - [service.frontend, node.worker, runs_on]

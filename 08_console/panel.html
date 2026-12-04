@@ -1,0 +1,1342 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AIOps · 值班台</title>
+<style>
+  :root{
+    --bg:#0a0e14; --panel:#111721; --panel-2:#151d29;
+    --line:rgba(255,255,255,.07); --line-2:rgba(255,255,255,.12);
+    --txt:#e6edf6; --dim:#8b9bb4; --faint:#5d6b80;
+    --ok:#35d399; --warn:#f5b942; --bad:#ff6b6b; --info:#5aa9ff;
+    --accent:#6ee7ff; --accent2:#a78bfa;
+    --mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Consolas,monospace;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{
+    margin:0;background:var(--bg);color:var(--txt);
+    font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:14px;line-height:1.55;
+    background-image:
+      radial-gradient(1100px 520px at 12% -8%, rgba(110,231,255,.10), transparent 60%),
+      radial-gradient(900px 460px at 92% 0%, rgba(167,139,250,.10), transparent 55%);
+    background-attachment:fixed;min-height:100vh;
+  }
+  header{
+    display:flex;align-items:center;gap:12px;padding:13px 20px;
+    position:sticky;top:0;z-index:20;backdrop-filter:blur(14px);flex-wrap:wrap;
+    background:linear-gradient(180deg,rgba(10,14,20,.94),rgba(10,14,20,.7));
+    border-bottom:1px solid var(--line);
+  }
+  .logo{width:30px;height:30px;border-radius:9px;flex:0 0 auto;
+    background:conic-gradient(from 210deg,var(--accent),var(--accent2),var(--accent));
+    box-shadow:0 0 18px rgba(110,231,255,.35);position:relative}
+  .logo::after{content:"";position:absolute;inset:7px;border-radius:5px;background:#0a0e14}
+  .brand{font-weight:650;letter-spacing:.3px;line-height:1.25}
+  .brand small{display:block;color:var(--faint);font-weight:400;font-size:11px;letter-spacing:.6px}
+  nav{display:flex;gap:4px;margin-left:6px;overflow-x:auto;max-width:100%}
+  .navbtn{border:1px solid transparent;background:transparent;color:var(--dim);
+    border-radius:9px;padding:6px 12px;font-size:13px;cursor:pointer;font-family:inherit;
+    transition:.15s;white-space:nowrap}
+  .navbtn:hover{color:var(--txt);background:rgba(255,255,255,.04)}
+  .navbtn.on{color:#04121a;background:linear-gradient(120deg,var(--accent),var(--accent2));font-weight:650}
+  header .spacer{flex:1}
+  .live{display:flex;align-items:center;gap:7px;color:var(--dim);font-size:12.5px}
+  .live small{color:var(--faint)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok);flex:0 0 auto}
+  .dot.pulse{animation:pulse 1.8s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.8)}}
+  .iconbtn{border:1px solid var(--line-2);background:var(--panel-2);color:var(--txt);
+    border-radius:10px;padding:7px 13px;font-size:13px;cursor:pointer;transition:.18s;font-family:inherit}
+  .iconbtn:hover{border-color:var(--accent);color:var(--accent);transform:translateY(-1px)}
+  .iconbtn:disabled{opacity:.4;cursor:not-allowed;transform:none}
+
+  main{max-width:1180px;margin:0 auto;padding:20px 16px 70px}
+  .row{display:grid;gap:14px}
+  .stats{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+  .cols{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);margin-top:14px;align-items:start}
+  @media(max-width:860px){
+    .cols{grid-template-columns:1fr}
+    .stats{grid-template-columns:repeat(2,1fr)}
+    header .live{order:9;width:100%;justify-content:flex-start}
+    nav{order:8;width:100%;margin:0}
+  }
+
+  .card{background:linear-gradient(180deg,var(--panel),var(--panel-2));
+    border:1px solid var(--line);border-radius:15px;padding:16px 17px;position:relative;overflow:hidden}
+  .card::before{content:"";position:absolute;inset:0 0 auto 0;height:1px;
+    background:linear-gradient(90deg,transparent,rgba(110,231,255,.35),transparent);
+    opacity:0;transition:.3s}
+  .card:hover::before{opacity:1}
+  .card h2{margin:0 0 12px;font-size:12px;font-weight:600;letter-spacing:1.2px;
+    color:var(--faint);text-transform:uppercase;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .stat .val{font-family:var(--mono);font-size:25px;font-weight:600;letter-spacing:-.5px}
+  .stat .sub{color:var(--faint);font-size:11.5px;margin-top:3px;min-height:16px}
+
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;
+    font-size:12px;font-weight:600;border:1px solid transparent}
+  .pill.ok{color:var(--ok);background:rgba(53,211,153,.12);border-color:rgba(53,211,153,.28)}
+  .pill.warn{color:var(--warn);background:rgba(245,185,66,.12);border-color:rgba(245,185,66,.28)}
+  .pill.bad{color:var(--bad);background:rgba(255,107,107,.12);border-color:rgba(255,107,107,.28)}
+  .pill.dim{color:var(--dim);background:rgba(139,155,180,.10);border-color:rgba(139,155,180,.22)}
+  .pill.info{color:var(--info);background:rgba(90,169,255,.12);border-color:rgba(90,169,255,.28)}
+
+  .tabs{display:flex;gap:6px;flex-wrap:wrap}
+  .tab{border:1px solid var(--line-2);background:transparent;color:var(--dim);
+    border-radius:999px;padding:2px 10px;font-size:11.5px;cursor:pointer;font-family:inherit;transition:.15s}
+  .tab.on{color:#04121a;background:linear-gradient(120deg,var(--accent),var(--accent2));border-color:transparent;font-weight:600}
+
+  .plan{border:1px solid var(--line);border-radius:13px;padding:13px 14px;
+    background:rgba(255,255,255,.018);margin-bottom:10px;transition:.2s}
+  .plan:hover{border-color:var(--line-2);background:rgba(255,255,255,.035)}
+  .plan .top{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+  .plan .id{font-family:var(--mono);font-size:11.5px;color:var(--faint)}
+  .plan .verdict{font-weight:620;font-size:14.5px}
+  .plan .meta{color:var(--dim);font-size:12.5px;margin-top:5px}
+  .plan .meta b{color:var(--txt);font-weight:550}
+  .plan .acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .btn{border-radius:9px;padding:6px 13px;font-size:12.5px;font-weight:600;cursor:pointer;
+    border:1px solid var(--line-2);background:transparent;color:var(--txt);font-family:inherit;transition:.16s}
+  .btn:hover{transform:translateY(-1px)}
+  .btn.primary{border:none;color:#04121a;
+    background:linear-gradient(120deg,var(--accent),var(--accent2));
+    box-shadow:0 4px 14px rgba(110,231,255,.20)}
+  .btn.ghost:hover{border-color:var(--accent);color:var(--accent)}
+  .btn.link{border:none;padding:0;color:var(--faint);font-size:12px;text-decoration:underline;text-underline-offset:3px}
+  .btn.link:hover{color:var(--accent);transform:none}
+
+  .events{max-height:440px;overflow:auto}
+  .ev{display:flex;gap:11px;padding:9px 0;border-bottom:1px dashed rgba(255,255,255,.05);align-items:flex-start}
+  .ev:last-child{border-bottom:none}
+  .ev.click{cursor:pointer;border-radius:8px;padding-left:6px;margin-left:-6px;transition:.15s}
+  .ev.click:hover{background:rgba(255,255,255,.03)}
+  .ev .mark{width:7px;height:7px;border-radius:50%;margin-top:7px;flex:0 0 auto}
+  .ev .mark.t{background:var(--faint)}
+  .ev .mark.d{background:var(--info);box-shadow:0 0 8px rgba(90,169,255,.5)}
+  .ev .body{flex:1;min-width:0}
+  .ev .line1{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .ev .ts{font-family:var(--mono);color:var(--faint);font-size:11.5px}
+  .ev .kind{font-size:12px;font-weight:600}
+  .ev .kind.t{color:var(--dim)}
+  .ev .kind.d{color:var(--info)}
+  .ev .txt{color:var(--dim);font-size:12.5px;margin-top:2px;word-break:break-word}
+  .ev .txt b{color:var(--txt);font-weight:550}
+
+  .stream{max-height:440px;overflow:auto;font-family:var(--mono);font-size:12.2px}
+  .step{display:flex;gap:9px;padding:5px 0;animation:slide .22s ease}
+  @keyframes slide{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+  .step .t{color:var(--faint);flex:0 0 auto}
+  .step .tool{color:var(--accent);flex:0 0 auto;min-width:116px}
+  .step .brief{color:var(--dim);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .step.bad .tool{color:var(--bad)}
+  .running-badge{display:inline-flex;align-items:center;gap:6px;color:var(--accent);
+    font-size:11px;letter-spacing:.4px;text-transform:none}
+
+  .empty{color:var(--faint);font-size:13px;padding:16px 0;text-align:center}
+
+  /* ---------- 表单 / 表格（日志、审计、系统日志共用）---------- */
+  .form{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px}
+  .fld{display:flex;flex-direction:column;gap:4px;min-width:104px}
+  .fld label{font-size:11px;color:var(--faint);letter-spacing:.4px}
+  .fld input,.fld select{background:#0c1219;border:1px solid var(--line-2);border-radius:9px;
+    padding:7px 10px;color:var(--txt);font-family:inherit;font-size:13px;outline:none;min-width:104px}
+  .fld input:focus,.fld select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(110,231,255,.1)}
+  .fld.wide{flex:1;min-width:180px}
+  .fld.wide input{width:100%}
+  .tw{overflow:auto;border:1px solid var(--line);border-radius:12px}
+  table.tbl{width:100%;border-collapse:collapse;font-size:12.5px;min-width:720px}
+  table.tbl th{position:sticky;top:0;background:#131a25;color:var(--faint);font-weight:600;
+    text-align:left;padding:8px 10px;font-size:11.5px;letter-spacing:.5px;white-space:nowrap;
+    border-bottom:1px solid var(--line-2);z-index:1}
+  table.tbl td{padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.04);
+    color:var(--dim);vertical-align:top;word-break:break-word}
+  table.tbl tr:hover td{background:rgba(255,255,255,.025)}
+  table.tbl td.mono{font-family:var(--mono);font-size:11.8px;color:var(--faint);white-space:nowrap}
+  /* 时间/级别/事件/状态/trace 这些短列不折行，只有"消息"列折行 */
+  table.tbl td:nth-child(1),table.tbl td:nth-child(2),table.tbl td:nth-child(3),
+  table.tbl td:nth-child(5),table.tbl td:nth-child(6),table.tbl td:nth-child(7){white-space:nowrap}
+  table.tbl td.hi{color:var(--txt)}
+  .lvl-ERROR{color:var(--bad);font-weight:600}
+  .lvl-WARNING{color:var(--warn);font-weight:600}
+  .lvl-INFO{color:var(--dim)}
+  .chiprow{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .chip{border:1px solid var(--line-2);border-radius:999px;padding:3px 10px;font-size:11.5px;color:var(--dim)}
+  .chip b{color:var(--txt);font-weight:600}
+  .banner{border-radius:11px;padding:10px 13px;font-size:12.5px;margin-bottom:12px;
+    border:1px solid rgba(255,107,107,.35);background:rgba(255,107,107,.1);color:#ffb3b3}
+  .banner.warn{border-color:rgba(245,185,66,.35);background:rgba(245,185,66,.1);color:#ffd98a}
+  pre.logbox{margin:0;padding:12px 14px;background:#0b1118;border:1px solid var(--line);
+    border-radius:12px;font-family:var(--mono);font-size:11.8px;color:var(--dim);
+    max-height:520px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+
+  /* ---------- 抽屉 ---------- */
+  .dmask{position:fixed;inset:0;background:rgba(4,7,11,.6);backdrop-filter:blur(4px);
+    opacity:0;pointer-events:none;transition:.22s;z-index:40}
+  .dmask.on{opacity:1;pointer-events:auto}
+  .drawer{position:fixed;top:0;right:0;height:100%;width:min(640px,94vw);z-index:45;
+    background:linear-gradient(180deg,#0e141c,#101823);border-left:1px solid var(--line-2);
+    transform:translateX(102%);transition:transform .26s cubic-bezier(.22,.8,.3,1);
+    display:flex;flex-direction:column;box-shadow:-20px 0 50px rgba(0,0,0,.5)}
+  .drawer.on{transform:none}
+  .dhead{padding:16px 20px;border-bottom:1px solid var(--line);display:flex;
+    align-items:center;gap:10px;flex-wrap:wrap}
+  .dhead .dt{font-weight:640;font-size:15px}
+  .dhead .di{font-family:var(--mono);font-size:11.5px;color:var(--faint)}
+  .dclose{margin-left:auto;border:1px solid var(--line-2);background:transparent;color:var(--dim);
+    border-radius:9px;width:30px;height:30px;cursor:pointer;font-size:15px;line-height:1}
+  .dclose:hover{color:var(--bad);border-color:var(--bad)}
+  .dbody{padding:18px 20px 40px;overflow:auto;flex:1}
+  .sec{margin-bottom:20px}
+  .sec h4{margin:0 0 8px;font-size:11.5px;letter-spacing:1.1px;text-transform:uppercase;color:var(--faint)}
+  .sec p{margin:0;color:var(--txt);font-size:13.5px}
+  .sec .muted{color:var(--dim)}
+  .kv{display:grid;grid-template-columns:88px 1fr;gap:6px 12px;font-size:13px}
+  .kv .k{color:var(--faint)}
+  .ul{margin:0;padding-left:18px;color:var(--dim);font-size:13px}
+  .ul li{margin:4px 0;word-break:break-word}
+  .ev-list{list-style:none;margin:0;padding:0}
+  .ev-list li{display:flex;gap:8px;padding:6px 0;border-bottom:1px dashed rgba(255,255,255,.05);font-size:12.5px}
+  .ev-list li .tool{font-family:var(--mono);color:var(--accent);flex:0 0 132px}
+  .ev-list li .rest{color:var(--dim);min-width:0;word-break:break-word}
+  .verdict-big{font-size:22px;font-weight:650;letter-spacing:-.3px;margin-bottom:6px}
+  .chk{display:flex;align-items:center;gap:7px;font-size:12.5px;padding:3px 0;color:var(--dim)}
+  .chk .s{width:14px;text-align:center}
+  .chk.pass .s{color:var(--ok)}
+  .chk.fail .s{color:var(--bad)}
+  .timeline{list-style:none;margin:0;padding:0}
+  .timeline li{position:relative;padding:0 0 12px 18px;border-left:1px solid var(--line-2);
+    margin-left:4px;font-size:12.5px}
+  .timeline li:last-child{border-left-color:transparent;padding-bottom:0}
+  .timeline li::before{content:"";position:absolute;left:-4.5px;top:5px;width:8px;height:8px;
+    border-radius:50%;background:var(--accent);box-shadow:0 0 8px rgba(110,231,255,.5)}
+  .timeline .tt{font-family:var(--mono);color:var(--faint);font-size:11px;margin-right:8px}
+  .timeline .te{color:var(--txt);font-weight:550}
+  .timeline .td{color:var(--dim);font-size:12px;margin-top:2px;word-break:break-word}
+  .copy{border:1px dashed var(--line-2);border-radius:9px;padding:9px 11px;font-family:var(--mono);
+    font-size:12px;color:var(--accent);display:flex;align-items:center;gap:8px;cursor:pointer;
+    background:rgba(110,231,255,.05);overflow:auto;white-space:nowrap}
+  .copy:hover{border-color:var(--accent)}
+
+  /* ---------- 弹窗 ---------- */
+  .mask{position:fixed;inset:0;background:rgba(4,7,11,.72);backdrop-filter:blur(6px);
+    display:none;align-items:center;justify-content:center;z-index:50;padding:20px}
+  .mask.on{display:flex}
+  .modal{width:100%;max-width:430px;background:var(--panel);border:1px solid var(--line-2);
+    border-radius:17px;padding:22px;animation:pop .2s ease}
+  @keyframes pop{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+  .modal h3{margin:0 0 6px;font-size:16px}
+  .modal p{color:var(--dim);font-size:13px;margin:0 0 16px}
+  .modal code{font-family:var(--mono);background:rgba(110,231,255,.10);color:var(--accent);
+    padding:2px 7px;border-radius:6px;font-size:13px}
+  .field{display:flex;gap:8px;margin-bottom:14px}
+  .field input{flex:1;background:#0c1219;border:1px solid var(--line-2);border-radius:10px;
+    padding:10px 12px;color:var(--txt);font-family:var(--mono);font-size:15px;
+    letter-spacing:3px;text-align:center;outline:none}
+  .field input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(110,231,255,.12)}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,20px);
+    background:var(--panel-2);border:1px solid var(--line-2);border-radius:12px;
+    padding:11px 18px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:60;
+    box-shadow:0 10px 30px rgba(0,0,0,.5)}
+  .toast.on{opacity:1;transform:translate(-50%,0)}
+  .toast.ok{border-color:rgba(53,211,153,.4)}
+  .toast.bad{border-color:rgba(255,107,107,.4)}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"></div>
+  <div class="brand">AIOps 值班台<small>自发现 · 三证据归因 · 人批后执行</small></div>
+  <nav id="nav">
+    <button class="navbtn on" data-v="dashboard">值班台</button>
+    <button class="navbtn" data-v="logs">日志</button>
+    <button class="navbtn" data-v="audit">审计</button>
+    <button class="navbtn" data-v="syslog">系统日志</button>
+    <button class="navbtn" data-v="drill">演练</button>
+    <button class="navbtn" data-v="ops">运维</button>
+  </nav>
+  <div class="spacer"></div>
+  <div class="live">
+    <span class="dot pulse" id="liveDot"></span>
+    <span id="clock">--:--:--</span>
+    <small id="fresh"></small>
+  </div>
+  <button class="iconbtn" id="btnStop">叫停诊断</button>
+  <button class="iconbtn" id="btnDiag">立即诊断</button>
+</header>
+
+<main>
+  <!-- ================= 值班台 ================= -->
+  <section id="view-dashboard">
+    <div class="row stats" id="stats"></div>
+    <div class="row cols">
+      <section class="card">
+        <h2>计划 <span id="planCount" style="color:var(--dim);font-weight:400;text-transform:none;letter-spacing:0"></span></h2>
+        <div id="plans"><div class="empty">加载中…</div></div>
+      </section>
+      <section class="card">
+        <h2>
+          <span id="rightTitle">最近事件</span>
+          <span id="rightExtra"></span>
+          <span class="tabs" id="evTabs" style="margin-left:auto">
+            <button class="tab on" data-f="all">全部</button>
+            <button class="tab" data-f="diagnosed">已诊断</button>
+            <button class="tab" data-f="transient">瞬时</button>
+          </span>
+        </h2>
+        <div class="events" id="events"><div class="empty">加载中…</div></div>
+        <div class="stream" id="stream" hidden></div>
+      </section>
+    </div>
+  </section>
+
+  <!-- ================= 日志 ================= -->
+  <section id="view-logs" hidden>
+    <div class="card">
+      <h2>日志查询 <span style="color:var(--faint);font-weight:400;text-transform:none;letter-spacing:0">ES · 结构化日志</span></h2>
+      <div id="logsBanner"></div>
+      <div class="form">
+        <div class="fld"><label>回看（分钟）</label><input id="lgMinutes" type="number" value="30" min="1" max="1440"></div>
+        <div class="fld"><label>事件</label>
+          <select id="lgEvent">
+            <option value="">全部</option>
+            <option>request_end</option><option>request_error</option>
+            <option>inject_changed</option><option>inject_reset</option>
+          </select></div>
+        <div class="fld"><label>级别</label>
+          <select id="lgLevel"><option value="">全部</option>
+            <option>INFO</option><option>WARNING</option><option>ERROR</option></select></div>
+        <div class="fld"><label>trace_id</label><input id="lgTrace" placeholder="精确查一条"></div>
+        <div class="fld wide"><label>关键字（msg / error）</label><input id="lgQ" placeholder="如 timeout、connection refused"></div>
+        <div class="fld"><label>条数</label><input id="lgLimit" type="number" value="50" min="1" max="200"></div>
+        <button class="btn primary" id="lgRun">查询</button>
+      </div>
+      <div class="chiprow" id="lgChips"></div>
+      <div id="lgResult"><div class="empty">填好条件后点"查询"。不查不发请求，避免给 ES 添压力。</div></div>
+      <div id="lgTraceBox"></div>
+    </div>
+  </section>
+
+  <!-- ================= 审计 ================= -->
+  <section id="view-audit" hidden>
+    <div class="card">
+      <h2>审计流水 <span id="auditMeta" style="color:var(--faint);font-weight:400;text-transform:none;letter-spacing:0"></span></h2>
+      <div class="form">
+        <div class="fld"><label>事件</label>
+          <select id="auEvent">
+            <option value="">全部</option>
+            <option>plan_created</option><option>approved</option><option>rejected</option>
+            <option>executed</option><option>verified_fast</option><option>verified_steady</option>
+            <option>verified_availability</option><option>blocked_precheck</option>
+            <option>blocked_needs_evidence</option><option>manual_only</option>
+            <option>cancelled</option><option>expired</option><option>undo_planned</option>
+            <option>boundary_violation</option>
+          </select></div>
+        <div class="fld"><label>操作者</label><input id="auWho" placeholder="lee / web"></div>
+        <div class="fld wide"><label>计划 ID（包含即可）</label><input id="auPlan" placeholder="如 210436"></div>
+        <div class="fld"><label>起始（含）</label><input id="auSince" placeholder="2026-12-02T00:00"></div>
+        <div class="fld"><label>截止（含）</label><input id="auUntil" placeholder="可选"></div>
+        <div class="fld"><label>条数</label><input id="auLimit" type="number" value="300" min="1" max="2000"></div>
+        <button class="btn primary" id="auRun">查询</button>
+        <button class="btn ghost" id="auCsv">导出 CSV</button>
+      </div>
+      <div class="chiprow" id="auChips"></div>
+      <div id="auResult"><div class="empty">加载中…</div></div>
+    </div>
+  </section>
+
+  <!-- ================= 系统日志 ================= -->
+  <section id="view-syslog" hidden>
+    <div class="card">
+      <h2>系统日志 <span style="color:var(--faint);font-weight:400;text-transform:none;letter-spacing:0">journalctl</span></h2>
+      <div class="form">
+        <div class="fld"><label>服务</label>
+          <select id="slService">
+            <option>aiops-watch</option><option>aiops-panel</option><option>aiops-sentinel</option>
+          </select></div>
+        <div class="fld"><label>行数</label><input id="slLines" type="number" value="200" min="1" max="1000"></div>
+        <button class="btn primary" id="slRun">读取</button>
+      </div>
+      <div id="slResult"><div class="empty">选择服务后点"读取"。</div></div>
+    </div>
+  </section>
+
+  <!-- ================= 演练 ================= -->
+  <section id="view-drill" hidden>
+    <div class="card">
+      <h2>故障演练 <span id="drillMeta" style="color:var(--faint);font-weight:400;text-transform:none;letter-spacing:0"></span></h2>
+      <div id="drillBanner"></div>
+      <div class="form">
+        <button class="btn ghost" id="dlRefresh">刷新现场</button>
+        <button class="btn ghost" id="dlLoad">打 12 个请求</button>
+        <button class="btn ghost" id="dlReset">还原（case reset）</button>
+      </div>
+      <div id="drillStatus" class="kv" style="margin-bottom:14px"></div>
+      <div class="tw"><table class="tbl">
+        <thead><tr><th>#</th><th>案例</th><th>期望结论</th><th>系统会怎么处置</th><th>操作</th></tr></thead>
+        <tbody id="dlCases"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <!-- ================= 运维 ================= -->
+  <section id="view-ops" hidden>
+    <div class="row stats" id="opsCards"></div>
+    <div class="row" style="margin-top:14px">
+      <section class="card">
+        <h2>巡检 / 通知 / 探针</h2>
+
+        <div class="form" style="margin-bottom:10px">
+          <button class="btn ghost" id="opWatchRestart">重启巡检</button>
+          <button class="btn ghost" id="opWatchStop" style="color:var(--bad);border-color:rgba(255,107,107,.4)">停用巡检</button>
+          <button class="btn ghost" id="opNotifyTest">发测试推送</button>
+          <button class="btn ghost" id="opProbe">打 5 个探针</button>
+          <button class="btn ghost" id="opPlanFromRca">从最近一次诊断出计划</button>
+        </div>
+        <pre class="logbox" id="opOut" style="max-height:260px">选一个操作，结果会出现在这里。</pre>
+      </section>
+      <section class="card" style="margin-top:14px">
+        <h2>RBAC 审计 <span id="rbacMeta" style="color:var(--faint);font-weight:400;text-transform:none;letter-spacing:0"></span></h2>
+        <pre class="logbox" id="rbacOut" style="max-height:300px">点"运维"页会自动审计一次。</pre>
+      </section>
+      <section class="card" style="margin-top:14px">
+        <h2>目录与文件</h2>
+        <div id="dirsOut" class="kv"></div>
+      </section>
+    </div>
+  </section>
+</main>
+
+<div class="dmask" id="dmask"></div>
+<aside class="drawer" id="drawer">
+  <div class="dhead">
+    <div>
+      <div class="dt" id="dTitle">计划详情</div>
+      <div class="di" id="dId"></div>
+    </div>
+    <button class="dclose" id="dClose">×</button>
+  </div>
+  <div class="dbody" id="dBody"></div>
+</aside>
+
+<div class="mask" id="mask">
+  <div class="modal">
+    <h3 id="mTitle">批准执行</h3>
+    <p id="mDesc"></p>
+    <div class="field"><input id="mCode" maxlength="4" placeholder="····" autocomplete="off"></div>
+    <label style="display:flex;align-items:center;gap:8px;color:var(--dim);font-size:12.5px;margin-bottom:14px">
+      <input type="checkbox" id="mOnlyApprove" style="width:auto">
+      仅批准，稍后我自己点"执行"
+    </label>
+    <div style="display:flex;gap:9px;justify-content:flex-end">
+      <button class="btn ghost" id="mCancel">取消</button>
+      <button class="btn primary" id="mOk">确认</button>
+    </div>
+  </div>
+</div>
+<div class="mask" id="rejectMask">
+  <div class="modal">
+    <h3 id="rjTitle">拒绝计划</h3>
+    <p id="rjDesc"></p>
+    <div class="field"><input id="rjWhy" placeholder="拒绝原因（会记进审计）" autocomplete="off"
+      style="letter-spacing:0;text-align:left"></div>
+    <div style="display:flex;gap:9px;justify-content:flex-end">
+      <button class="btn ghost" id="rjCancel">取消</button>
+      <button class="btn primary" id="rjOk" style="background:linear-gradient(120deg,#ff9f6e,#ff6b6b);color:#1a0a05">确认拒绝</button>
+    </div>
+  </div>
+</div>
+<div class="mask" id="dangerMask">
+  <div class="modal">
+    <h3 id="dgTitle">危险操作</h3>
+    <p id="dgDesc"></p>
+    <div class="field"><input id="dgWord" placeholder="确认词" autocomplete="off" style="letter-spacing:1px;text-align:left"></div>
+    <div style="display:flex;gap:9px;justify-content:flex-end">
+      <button class="btn ghost" id="dgCancel">取消</button>
+      <button class="btn primary" id="dgOk" style="background:linear-gradient(120deg,#ff8a8a,#ff6b6b);color:#1a0505">我确认</button>
+    </div>
+  </div>
+</div>
+<div class="mask" id="whoMask">
+  <div class="modal">
+    <h3>你是谁？</h3>
+    <p>批准、取消、撤销都会记进审计，需要一个能对上的名字（例如 lee）。</p>
+    <div class="field"><input id="whoName" maxlength="32" placeholder="lee" autocomplete="off" style="letter-spacing:0;text-align:left"></div>
+    <div style="display:flex;gap:9px;justify-content:flex-end">
+      <button class="btn ghost" id="whoCancel">取消</button>
+      <button class="btn primary" id="whoOk">确定</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const TOKEN = new URLSearchParams(location.search).get("t") || "";
+let authToken = sessionStorage.getItem("aiops_token") || TOKEN;
+if (TOKEN) sessionStorage.setItem("aiops_token", TOKEN);
+const H = () => ({"X-AIops-Token": authToken || ""});
+const qs = o => Object.entries(o).filter(([, v]) => v !== "" && v != null)
+  .map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
+
+async function api(path, opt){
+  const r = await fetch(path, Object.assign({headers: Object.assign({"Content-Type":"application/json"}, H())}, opt || {}));
+  if (!r.ok) throw new Error((await r.text()) || r.status);
+  return r.json();
+}
+function toast(msg, kind){
+  const t = $("#toast"); t.textContent = msg; t.className = "toast on " + (kind || "");
+  clearTimeout(t._t); t._t = setTimeout(()=> t.className = "toast", 3000);
+}
+function pill(text, kind){ return `<span class="pill ${kind}">${text}</span>`; }
+function esc(s){ return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function short(ts){ return (ts || "").slice(11, 19) || (ts || "").slice(-8); }
+function hm(ts){ return (ts || "").replace("T", " ").slice(5, 16); }
+
+const cache = {};
+function setHTML(sel, html){
+  if (cache[sel] === html) return false;
+  cache[sel] = html;
+  const el = $(sel);
+  const keep = el.scrollTop;
+  el.innerHTML = html;
+  el.scrollTop = keep;
+  return true;
+}
+
+/* ---------------- 操作者身份（审计用） ---------------- */
+let WHO = localStorage.getItem("aiops_who") || "";
+let whoPending = null;
+function ensureWho(cb){
+  if (WHO && WHO.trim()){ cb(WHO); return; }
+  whoPending = cb;
+  $("#whoName").value = "";
+  $("#whoMask").classList.add("on");
+  setTimeout(()=> $("#whoName").focus(), 60);
+}
+function closeWho(){ $("#whoMask").classList.remove("on"); whoPending = null; }
+$("#whoCancel").onclick = closeWho;
+$("#whoName").onkeydown = e => { if (e.key === "Enter") $("#whoOk").click(); };
+$("#whoOk").onclick = () => {
+  const v = ($("#whoName").value || "").trim().slice(0, 32);
+  if (!v){ toast("名字不能为空（审计要留痕）", "bad"); return; }
+  WHO = v; localStorage.setItem("aiops_who", v);
+  const cb = whoPending; closeWho();
+  toast("操作者：" + v, "ok");
+  if (cb) cb(v);
+};
+
+/* ---------------- 路由 ---------------- */
+const VIEWS = ["dashboard", "logs", "audit", "syslog", "drill", "ops"];
+let curView = "dashboard";
+function route(){
+  const h = (location.hash || "#dashboard").slice(1);
+  const v = VIEWS.includes(h) ? h : "dashboard";
+  curView = v;
+  VIEWS.forEach(x => { const el = $("#view-" + x); if (el) el.hidden = (x !== v); });
+  $$("#nav .navbtn").forEach(b => b.classList.toggle("on", b.dataset.v === v));
+  if (v === "dashboard") load();
+  if (v === "audit") loadAudit();
+  if (v === "drill") loadDrill();
+  if (v === "ops") loadOps();
+}
+$$("#nav .navbtn").forEach(b => b.onclick = () => { location.hash = "#" + b.dataset.v; });
+window.addEventListener("hashchange", route);
+
+/* ---------------- 值班台 ---------------- */
+const STATE_KIND = {IDLE:"ok", SUSPECT:"warn", COOLDOWN:"info", DIAGNOSING:"info"};
+const PLAN_KIND = {pending:"warn", approved:"info", executed:"info", verified:"ok",
+  rejected:"dim", cancelled:"dim", expired:"dim", blocked_precheck:"bad",
+  blocked_needs_evidence:"bad", manual_only:"dim", exec_failed:"bad"};
+const STATE_CN = {IDLE:"待命", SUSPECT:"确认中", COOLDOWN:"冷却中", DIAGNOSING:"诊断中"};
+
+function renderStats(d, run){
+  const t = d.trigger || {}, p = d.plans || {};
+  const inj = d.injection && Object.keys(d.injection).length;
+  const age = d.state_age_s;
+  const st = t.state || "?";
+  let stSub = age != null ? `最近一轮 ${age} 秒前` : "";
+  if (st === "SUSPECT" && t.since){
+    const left = Math.max(0, 150 - Math.round((Date.now() - new Date(t.since).getTime()) / 1000));
+    stSub = `确认期还剩 ${left} 秒 · ${esc(t.reason || "")}`;
+  } else if (st === "COOLDOWN" && t.cooldown_until){
+    const left = Math.max(0, Math.round((new Date(t.cooldown_until).getTime() - Date.now()) / 1000));
+    stSub = `冷却还剩 ${left} 秒`;
+  }
+  const cards = [
+    ["巡检状态", `<span class="pill ${STATE_KIND[st]||"dim"}">${esc(STATE_CN[st] || st)}</span>`, stSub],
+    ["累计轮次", `<div class="val">${(t.ticks||0).toLocaleString()}</div>`, `诊断 ${t.diagnoses||0} 次`],
+    ["待批计划", `<div class="val" style="color:${p.pending? "var(--warn)":"var(--txt)"}">${p.pending||0}</div>`,
+      `共 ${p.total||0} 个`],
+    ["注入状态", inj ? `<span class="pill warn">${inj} 处</span>` : `<span class="pill ok">干净</span>`,
+      run && run.running ? "诊断进行中" : "无实验注入"],
+  ];
+  setHTML("#stats", cards.map(([k, v, sub]) =>
+    `<div class="card stat"><h2>${k}</h2>${v}<div class="sub">${esc(sub)}</div></div>`).join(""));
+}
+
+function planCard(p, isDone){
+  const kind = PLAN_KIND[p.state] || "dim";
+  const act = p.action
+    ? `${esc(p.action)} <span style="color:var(--faint)">→</span> <b>${esc(p.target||"")}</b>`
+    : `<span style="color:var(--faint)">无动作</span>`;
+  const tier = p.tier ? `<span class="pill ${p.tier>=2?"warn":"dim"}" style="font-size:11px">T${p.tier}</span>` : "";
+  const acts = p.state === "pending"
+    ? `<div class="acts">
+         <button class="btn primary" onclick="event.stopPropagation();askApprove('${p.plan_id}','${esc(p.verdict||"")}','${p.plan_id.slice(-4)}')">批准执行</button>
+         <button class="btn ghost" onclick="event.stopPropagation();doCancel('${p.plan_id}')">取消</button>
+         <button class="btn link" onclick="event.stopPropagation();openPlan('${p.plan_id}')">详情</button>
+       </div>`
+    : `<div class="acts">
+         ${["executed","verified"].includes(p.state)
+            ? `<button class="btn ghost" onclick="event.stopPropagation();doUndo('${p.plan_id}')">撤销</button>` : ""}
+         <button class="btn link" onclick="event.stopPropagation();openPlan('${p.plan_id}')">详情</button>
+       </div>`;
+  return `<div class="plan" style="${isDone?"opacity:.74":""}" onclick="openPlan('${p.plan_id}')">
+    <div class="top">
+      <span class="verdict">${esc(p.verdict || "—")}</span>${pill(p.state, kind)}${tier}
+      <span class="id">${esc((p.plan_id||"").slice(-12))}</span>
+    </div>
+    <div class="meta">${act}${(!isDone && p.blocked_reason) ? `<br><span style="color:var(--warn)">${esc(p.blocked_reason)}</span>` : ""}</div>
+    ${acts}
+  </div>`;
+}
+function renderPlans(data){
+  const rows = data.plans || [], pendingN = data.pending || 0;
+  const todo = rows.filter(r => r.state === "pending");
+  const done = rows.filter(r => r.state !== "pending");
+  $("#planCount").textContent = pendingN ? `· 待你处理 ${pendingN}` : "· 没有待办";
+  let html = todo.length
+    ? todo.map(r => planCard(r, false)).join("")
+    : `<div class="empty" style="padding:10px 0 6px">当前没有待批计划 —— 巡检在跑，有事会出现在这里</div>`;
+  if (done.length){
+    html += `<div style="color:var(--faint);font-size:11.5px;letter-spacing:1px;margin:14px 0 8px">最近结果</div>`
+          + done.map(r => planCard(r, true)).join("");
+  }
+  setHTML("#plans", html);
+}
+
+let evFilter = "all", evRaw = [];
+$$("#evTabs .tab").forEach(b => {
+  b.onclick = () => {
+    evFilter = b.dataset.f;
+    $$("#evTabs .tab").forEach(x => x.classList.toggle("on", x === b));
+    renderEvents(evRaw);
+  };
+});
+function renderEvents(incs){
+  evRaw = incs || [];
+  if (!incs || !incs.length){
+    setHTML("#events", `<div class="empty">还没有事件记录 —— 巡检目前一切正常</div>`);
+    return;
+  }
+  const rows = incs.slice().reverse().filter(r =>
+    evFilter === "all" ? true :
+    evFilter === "diagnosed" ? r.kind !== "transient" : r.kind === "transient");
+  const nT = incs.filter(r => r.kind === "transient").length;
+  const nD = incs.length - nT;
+  const summary = `<div class="ev" style="border-bottom:1px solid var(--line);padding-bottom:9px">
+      <div class="body" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span style="color:var(--faint);font-size:12px">最近 ${incs.length} 条</span>
+        ${nD?pill(`已诊断 ${nD}`, "info"):""}${nT?pill(`瞬时 ${nT}`, "dim"):""}
+        <span style="color:var(--faint);font-size:11.5px">瞬时＝确认期内自己恢复，不唤醒模型</span>
+      </div></div>`;
+  if (!rows.length){
+    setHTML("#events", summary + `<div class="empty">这个过滤条件下没有记录</div>`);
+    return;
+  }
+  const html = summary + rows.map(r => {
+    const ts = short(r.ts);
+    if (r.kind === "transient"){
+      const since = short(r.since || "");
+      const dur = (r.ts && r.since) ? Math.max(0, Math.round((new Date(r.ts) - new Date(r.since)) / 1000)) : null;
+      return `<div class="ev"><div class="mark t"></div><div class="body">
+        <div class="line1"><span class="ts">${ts}</span><span class="kind t">瞬时故障</span>
+          <span style="color:var(--faint);font-size:11.5px">${since?since+" 起 · ":""}${dur!=null?dur+" 秒内恢复":""}</span></div>
+        <div class="txt" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.reason || "")}</div>
+      </div></div>`;
+    }
+    const d = r.diagnosis || {};
+    return `<div class="ev click" onclick="${d.plan_id?`openPlan('${d.plan_id}')`:""}">
+      <div class="mark d"></div><div class="body">
+      <div class="line1"><span class="ts">${ts}</span><span class="kind d">已诊断</span>
+        ${d.verdict?pill(esc(d.verdict), "info"):""}</div>
+      <div class="txt">${d.level?`层级 <b>${esc(d.level)}</b>`:""}
+        ${d.plan_id?` · 计划 <b>${esc(String(d.plan_id).slice(-8))}</b>`:""}
+        ${d.tokens?` · ${d.tokens} token`:""}${d.elapsed_s?` · ${d.elapsed_s}s`:""}</div>
+    </div></div>`;
+  }).join("");
+  setHTML("#events", html);
+}
+
+let streamShown = 0, streamFile = null, wasRunning = false;
+function appendSteps(events, file){
+  const box = $("#stream");
+  if (file !== streamFile){ streamFile = file; streamShown = 0; box.innerHTML = ""; }
+  const fresh = events.slice(streamShown);
+  if (!fresh.length) return;
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const frag = document.createDocumentFragment();
+  for (const e of fresh){
+    const div = document.createElement("div");
+    if (e.event === "tool"){
+      div.className = "step" + (e.ok ? "" : " bad");
+      div.innerHTML = `<span class="t">${short(e.ts)}</span>
+        <span class="tool">${e.ok?"✓":"✗"} ${esc(e.tool)}</span>
+        <span class="brief">${esc(e.brief || "")}</span>`;
+    } else if (e.event === "start"){
+      div.className = "step";
+      div.innerHTML = `<span class="t">${short(e.ts)}</span><span class="tool">▶ 开始</span>
+        <span class="brief">${e.tools} 个工具 · ${esc(e.model||"")}</span>`;
+    } else if (e.event === "cancelled"){
+      div.className = "step bad";
+      div.innerHTML = `<span class="t">${short(e.ts)}</span><span class="tool">⏹ 中断</span>
+        <span class="brief">第 ${e.at_step} 步</span>`;
+    } else if (e.event === "done"){
+      div.className = "step";
+      div.innerHTML = `<span class="t">${short(e.ts)}</span><span class="tool">✓ 完成</span>
+        <span class="brief">${esc(e.verdict||"")} · ${e.steps||"?"} 步 · ${e.elapsed_s||"?"}s</span>`;
+    } else { continue; }
+    frag.appendChild(div);
+  }
+  box.appendChild(frag);
+  streamShown = events.length;
+  if (nearBottom) box.scrollTop = box.scrollHeight;
+}
+function setMode(isRunning){
+  if (!isRunning && wasRunning) toast("诊断完成", "ok");
+  wasRunning = isRunning;
+  $("#events").hidden = isRunning;
+  $("#stream").hidden = !isRunning;
+  $("#rightTitle").textContent = isRunning ? "诊断进行中" : "最近事件";
+  $("#evTabs").style.display = isRunning ? "none" : "flex";
+  $("#rightExtra").innerHTML = isRunning
+    ? `<span class="running-badge"><span class="dot pulse" style="width:6px;height:6px"></span>实时</span>`
+    : "";
+}
+
+/* ---------------- 抽屉 ---------------- */
+const dmask = $("#dmask"), drawer = $("#drawer");
+function closeDrawer(){ dmask.classList.remove("on"); drawer.classList.remove("on"); }
+dmask.onclick = closeDrawer;
+$("#dClose").onclick = closeDrawer;
+
+function secList(title, items, cls){
+  if (!items || !items.length) return "";
+  return `<div class="sec"><h4>${title}</h4>
+    <ul class="ul ${cls||""}">${items.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
+}
+function secEvidence(items){
+  if (!items || !items.length) return "";
+  return `<div class="sec"><h4>证据（工具 = 说明了什么）</h4>
+    <ul class="ev-list">${items.map(x => {
+      const s = String(x);
+      const i = s.indexOf("=");
+      const tool = i > 0 ? s.slice(0, i) : "·";
+      const rest = i > 0 ? s.slice(i + 1) : s;
+      return `<li><span class="tool">${esc(tool)}</span><span class="rest">${esc(rest)}</span></li>`;
+    }).join("")}</ul></div>`;
+}
+const VERDICT_CN = {recovered:"已恢复", partial:"部分恢复", not_recovered:"未恢复",
+                    failed:"未通过", unknown:"未知"};
+function secChecks(title, v){
+  if (!v) return "";
+  const checks = v.checks || {};
+  const cn = VERDICT_CN[v.verdict] || v.verdict || "";
+  const kind = (v.verdict === "recovered") ? "ok" : (v.verdict === "partial" ? "warn" : "bad");
+  const items = Object.entries(checks).map(([k, ok]) =>
+    `<div class="chk ${ok?"pass":"fail"}"><span class="s">${ok?"✓":"✗"}</span><span>${esc(k)}</span></div>`).join("");
+  return `<div class="sec"><h4 style="text-transform:none;letter-spacing:.4px;font-size:12.5px;color:var(--dim)">
+      ${esc(title)} ${cn?pill(esc(cn), kind):""}</h4>${items || '<p class="muted">无分项检查</p>'}</div>`;
+}
+
+async function openPlan(id){
+  try {
+    const p = await api("/api/plan/" + encodeURIComponent(id));
+    if (p.error) throw new Error(p.error);
+    const r = p.rca || {}, a = p.action || {}, v = p.verification || {};
+    $("#dTitle").textContent = r.verdict || "计划详情";
+    $("#dId").textContent = p.plan_id + "  ·  " + (p.state || "");
+    const parts = [];
+    parts.push(`<div class="sec">
+      <div class="verdict-big">${esc(r.verdict || "—")}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        ${pill(esc(p.state || ""), PLAN_KIND[p.state] || "dim")}
+        ${r.root_cause_level?pill(esc(r.root_cause_level), "info"):""}
+        ${a.tier?pill("T"+a.tier, a.tier>=2?"warn":"dim"):""}
+      </div>
+      <div class="kv">
+        <div class="k">创建</div><div>${esc(hm(p.created_at))}</div>
+        <div class="k">有效期</div><div>${esc(hm(p.expires_at))}</div>
+        ${p.undo_of?`<div class="k">撤销自</div><div>${esc(p.undo_of)}</div>`:""}
+      </div></div>`);
+    // 动作条：按状态给可做的操作（拒绝/仅批准/执行/验证/撤销）
+    const acts = [];
+    if (p.state === "pending"){
+      acts.push(`<button class="btn primary" onclick="askApprove('${p.plan_id}','${esc(r.verdict||"")}','${p.plan_id.slice(-4)}')">批准执行</button>`);
+      acts.push(`<button class="btn ghost" onclick="askReject('${p.plan_id}','${esc(r.verdict||"")}')">拒绝</button>`);
+    }
+    if (p.state === "approved"){
+      acts.push(`<button class="btn primary" onclick="doRun('${p.plan_id}')">执行</button>`);
+      acts.push(`<button class="btn ghost" onclick="askReject('${p.plan_id}','${esc(r.verdict||"")}')">拒绝</button>`);
+    }
+    if (p.state === "executed"){
+      acts.push(`<button class="btn ghost" onclick="doVerify('${p.plan_id}')">稳态验证</button>`);
+    }
+    if (["executed","verified"].includes(p.state)){
+      acts.push(`<button class="btn ghost" onclick="doUndo('${p.plan_id}')">撤销</button>`);
+    }
+    if (acts.length){
+      parts.push(`<div class="sec" style="display:flex;gap:8px;flex-wrap:wrap">${acts.join("")}</div>`);
+    }
+    if (r.direct_cause) parts.push(`<div class="sec"><h4>直接原因</h4><p>${esc(r.direct_cause)}</p></div>`);
+    if (r.root_cause) parts.push(`<div class="sec"><h4>根本原因</h4><p>${esc(r.root_cause)}</p></div>`);
+    parts.push(secEvidence(r.cause_evidence));
+    parts.push(secList("缺失证据", r.missing_evidence));
+    if (r.next_action) parts.push(`<div class="sec"><h4>诊断建议</h4><p class="muted">${esc(r.next_action)}</p></div>`);
+    if (a.name){
+      parts.push(`<div class="sec"><h4>处置动作</h4>
+        <div class="kv">
+          <div class="k">动作</div><div>${esc(a.name)} ${a.risk?pill("风险 "+a.risk, a.risk==="低"?"ok":"warn"):""}</div>
+          <div class="k">目标</div><div>${esc(a.target || "")}</div>
+          ${a.reversible?`<div class="k">可逆</div><div class="muted">${esc(a.reversible)}</div>`:""}
+          ${a.why?`<div class="k">依据</div><div class="muted">${esc(a.why)}</div>`:""}
+          ${a.precheck_detail?`<div class="k">前置检查</div><div class="muted">${esc(a.precheck_detail)}</div>`:""}
+        </div>
+        ${p.state==="pending"?`<div class="copy" style="margin-top:10px" onclick="doCopy('heal.py approve ${p.plan_id} --who <你> --yes')">heal.py approve ${p.plan_id} --who &lt;你&gt; --yes</div>`:""}
+      </div>`);
+    }
+    if (p.approval && p.approval.who){
+      parts.push(`<div class="sec"><h4>批准</h4>
+        <p class="muted">${esc(p.approval.who)} 于 ${esc(hm(p.approval.at))}</p></div>`);
+    }
+    if (p.execution && p.execution.apply){
+      const ex = p.execution.apply;
+      parts.push(`<div class="sec"><h4>执行</h4>
+        <p>${ex.ok?pill("成功","ok"):pill("失败","bad")} <span class="muted">${esc(hm((p.execution||{}).at))}</span></p>
+        ${ex.cmd?`<p class="muted" style="margin-top:6px;font-family:var(--mono);font-size:12px">${esc(ex.cmd)}</p>`:""}
+        ${ex.err?`<p style="color:${ex.ok ? "var(--faint)" : "var(--bad)"};margin-top:6px;font-size:12px;font-family:var(--mono)">
+          ${ex.ok ? "输出" : "错误"}：${esc(ex.err)}</p>`:""}
+      </div>`);
+    }
+    if (v.fast) parts.push(secChecks("快速验证", v.fast));
+    if (v.availability) parts.push(secChecks("可用性验证", v.availability));
+    if (v.steady) parts.push(secChecks("稳态验证", v.steady));
+    if (p.blocked_reason) parts.push(`<div class="sec"><h4>未执行原因</h4>
+      <p style="color:var(--warn)">${esc(p.blocked_reason)}</p></div>`);
+    if (p.cancellation) parts.push(`<div class="sec"><h4>取消</h4>
+      <p class="muted">${esc(p.cancellation.who)} · ${esc(p.cancellation.why)} · ${esc(hm(p.cancellation.at))}</p></div>`);
+    const rawLog = (p.audit_log || []);
+    const log = [];
+    for (const e of rawLog){
+      const prev = log[log.length - 1];
+      if (prev && prev.event === e.event
+          && JSON.stringify(prev.detail||"") === JSON.stringify(e.detail||"")
+          && JSON.stringify(prev.checks||"") === JSON.stringify(e.checks||"")){
+        prev._n = (prev._n || 1) + 1;
+        continue;
+      }
+      log.push(Object.assign({}, e));
+    }
+    if (log.length){
+      parts.push(`<div class="sec"><h4>审计轨迹</h4><ul class="timeline">
+        ${log.map(e => {
+          const extra = Object.entries(e).filter(([k]) => !["ts","event"].includes(k) && !k.startsWith("_"))
+            .map(([k, val]) => `${k}=${typeof val === "object" ? JSON.stringify(val) : val}`).join("  ");
+          return `<li><span class="tt">${esc(short(e.ts))}</span><span class="te">${esc(e.event)}${e._n?` ×${e._n}`:""}</span>
+            ${extra?`<div class="td">${esc(extra)}</div>`:""}</li>`;
+        }).join("")}
+      </ul></div>`);
+    }
+    $("#dBody").innerHTML = parts.join("");
+    dmask.classList.add("on"); drawer.classList.add("on");
+  } catch(e){ toast("读详情失败：" + e.message, "bad"); }
+}
+function doCopy(text){
+  navigator.clipboard && navigator.clipboard.writeText(text);
+  toast("已复制命令", "ok");
+}
+
+/* ---------------- 日志页 ---------------- */
+function renderLogs(d){
+  if (d.error){
+    setHTML("#logsBanner", `<div class="banner">
+      <b>日志源不可用</b>：${esc(d.error)}${d.hint?`<br>${esc(d.hint)}`:""}</div>`);
+    setHTML("#lgResult", `<div class="empty">修好 ES 后重新查询</div>`);
+    return;
+  }
+  setHTML("#logsBanner", "");
+  const ev = d.event_counts || {}, rr = d.error_reasons || {}, pods = d.pods || {};
+  const chips = [];
+  chips.push(`<span class="chip">返回 <b>${d.returned||0}</b> 条</span>`);
+  chips.push(`<span class="chip">范围 <b>${esc(d.range||"")}</b></span>`);
+  Object.entries(ev).slice(0,5).forEach(([k,v]) => chips.push(`<span class="chip">${esc(k)} <b>${v}</b></span>`));
+  Object.entries(rr).slice(0,3).forEach(([k,v]) => chips.push(`<span class="chip">原因 ${esc(k)} <b>${v}</b></span>`));
+  Object.entries(pods).slice(0,3).forEach(([k,v]) => chips.push(`<span class="chip">${esc(String(k).replace(/^ai-/,""))} <b>${v}</b></span>`));
+  setHTML("#lgChips", chips.join(""));
+
+  const rows = d.entries || [];
+  if (!rows.length){
+    setHTML("#lgResult", `<div class="empty">没有匹配记录（条件放太窄了？）</div>`);
+    return;
+  }
+  setHTML("#lgResult", `<div class="tw"><table class="tbl">
+    <thead><tr><th>时间</th><th>级别</th><th>事件</th><th>Pod</th>
+      <th>状态</th><th>trace</th><th>总耗时</th><th>消息</th></tr></thead>
+    <tbody>${rows.map(e => `<tr>
+      <td class="mono">${esc(short(e.ts))}</td>
+      <td class="lvl-${esc(e.level||"")}">${esc(e.level||"")}</td>
+      <td>${esc(e.event||"")}</td>
+      <td class="mono">${esc(String(e.pod||"").replace(/^ai-/,""))}</td>
+      <td>${esc(e.status==null?"":e.status)}</td>
+      <td class="mono">${e.trace_id?`<a href="javascript:openTrace('${esc(e.trace_id)}')" style="color:var(--accent);text-decoration:underline">${esc(String(e.trace_id).slice(0,10))}</a>`:""}</td>
+      <td>${e.total_ms==null?"":esc(e.total_ms)+"ms"}</td>
+      <td>${esc(e.msg||"")}</td>
+    </tr>`).join("")}</tbody></table></div>`);
+}
+
+async function runLogs(){
+  const btn = $("#lgRun"); btn.disabled = true;
+  try {
+    const q = qs({minutes: $("#lgMinutes").value, event: $("#lgEvent").value,
+                  level: $("#lgLevel").value, trace_id: $("#lgTrace").value.trim(),
+                  q: $("#lgQ").value.trim(), limit: $("#lgLimit").value});
+    const d = await api("/api/logs?" + q);
+    renderLogs(d);
+  } catch(e){ toast("查询失败：" + e.message, "bad"); }
+  finally { btn.disabled = false; }
+}
+async function openTrace(tid){
+  setHTML("#lgTraceBox", `<div class="empty">读取链路 ${esc(String(tid).slice(0,12))}…</div>`);
+  try {
+    const d = await api("/api/trace/" + encodeURIComponent(tid));
+    if (d.error){ setHTML("#lgTraceBox", `<div class="banner">${esc(d.error)}</div>`); return; }
+    const spans = d.spans || d.entries || [];
+    const total = d.total_ms != null ? d.total_ms : (spans.reduce((a,x)=>a+(x.duration_ms||0),0));
+    setHTML("#lgTraceBox", `<div class="card" style="margin-top:14px">
+      <h2>链路 ${esc(String(tid).slice(0,16))} <span style="color:var(--faint);text-transform:none">总耗时 ${Math.round(total)}ms</span></h2>
+      <div class="tw"><table class="tbl"><thead><tr><th>服务</th><th>操作</th><th>耗时</th><th>状态</th><th>标记</th></tr></thead>
+      <tbody>${spans.map(s => `<tr>
+        <td class="hi">${esc(s.service||s.name||"")}</td>
+        <td>${esc(s.operation||s.name||"")}</td>
+        <td>${s.duration_ms!=null?esc(Math.round(s.duration_ms))+"ms":""}</td>
+        <td>${esc(s.status||"")}</td>
+        <td>${esc(s.inject_ms?("注入 "+s.inject_ms+"ms"):(s.queue_wait_ms?("排队 "+s.queue_wait_ms+"ms"):""))}</td>
+      </tr>`).join("")}</tbody></table></div></div>`);
+  } catch(e){ setHTML("#lgTraceBox", `<div class="banner">读链路失败：${esc(e.message)}</div>`); }
+}
+$("#lgRun").onclick = runLogs;
+$("#lgTrace").onkeydown = e => { if (e.key === "Enter") runLogs(); };
+$("#lgQ").onkeydown = e => { if (e.key === "Enter") runLogs(); };
+
+/* ---------------- 审计页 ---------------- */
+const EV_KIND = {approved:"info", executed:"ok", verified_fast:"ok",
+  verified_steady:"ok", verified_availability:"ok", rejected:"bad",
+  boundary_violation:"bad", blocked_precheck:"warn", blocked_needs_evidence:"warn",
+  cancelled:"dim", expired:"dim", manual_only:"dim", plan_created:"dim",
+  undo_planned:"info"};
+
+async function loadAudit(){
+  const q = qs({event: $("#auEvent").value, who: $("#auWho").value.trim(),
+                plan_id: $("#auPlan").value.trim(), since: $("#auSince").value.trim(),
+                until: $("#auUntil").value.trim(), limit: $("#auLimit").value});
+  try {
+    const d = await api("/api/audit?" + q);
+    const recs = d.records || [];
+    $("#auditMeta").textContent = `· 匹配 ${d.matched||0} 条 / 扫描 ${d.scanned||0}`;
+    const chips = [`<span class="chip">显示 <b>${recs.length}</b> 条</span>`];
+    if (d.truncated) chips.push(`<span class="chip">文件较大，只扫了尾部</span>`);
+    Object.entries(d.filters||{}).forEach(([k,v]) => chips.push(`<span class="chip">${esc(k)}=<b>${esc(v)}</b></span>`));
+    setHTML("#auChips", chips.join(""));
+    if (!recs.length){
+      setHTML("#auResult", `<div class="empty">这个条件下没有记录</div>`);
+      return;
+    }
+    setHTML("#auResult", `<div class="tw"><table class="tbl">
+      <thead><tr><th>时间</th><th>事件</th><th>操作者</th><th>动作 / 目标</th><th>结果</th><th>计划</th></tr></thead>
+      <tbody>${recs.map(r => {
+        const res = r.ok === true ? pill("成功","ok") : (r.ok === false ? pill("失败","bad")
+                    : (r.verdict ? pill(esc(VERDICT_CN[r.verdict]||r.verdict), VERDICT_CN[r.verdict]==="已恢复"?"ok":"warn") : ""));
+        const detail = Object.entries(r).filter(([k]) => !["ts","plan_id","event","who","action","target","ok","verdict"].includes(k));
+        return `<tr onclick="openPlan('${esc(r.plan_id||"")}')" style="cursor:${r.plan_id?"pointer":"default"}">
+          <td class="mono">${esc(hm(r.ts))}</td>
+          <td>${pill(esc(r.event||""), EV_KIND[r.event]||"dim")}</td>
+          <td>${esc(r.who||"—")}</td>
+          <td>${esc(r.action||"")}${r.target?` <span style="color:var(--faint)">→</span> ${esc(r.target)}`:""}</td>
+          <td>${res}</td>
+          <td class="mono">${esc(String(r.plan_id||"").slice(-8))}</td>
+        </tr>${detail.length?`<tr><td colspan="6" style="color:var(--faint);padding-top:0;
+          font-family:var(--mono);font-size:11.5px;white-space:normal;word-break:break-word">
+          ${esc(detail.map(([k,v])=>k+"="+(typeof v==="object"?JSON.stringify(v):v)).join("  ").slice(0,240))}</td></tr>`:""}`;
+      }).join("")}</tbody></table></div>`);
+  } catch(e){ toast("读审计失败：" + e.message, "bad"); }
+}
+$("#auRun").onclick = loadAudit;
+$("#auCsv").onclick = () => {
+  const q = qs({event: $("#auEvent").value, who: $("#auWho").value.trim(),
+                plan_id: $("#auPlan").value.trim(), since: $("#auSince").value.trim(),
+                until: $("#auUntil").value.trim(), limit: $("#auLimit").value,
+                t: authToken});
+  window.open("/api/audit.csv?" + q, "_blank");
+};
+
+/* ---------------- 系统日志页 ---------------- */
+async function runSyslog(){
+  const svc = $("#slService").value, n = $("#slLines").value;
+  setHTML("#slResult", `<div class="empty">读取中…</div>`);
+  try {
+    const d = await api("/api/syslog?" + qs({service: svc, lines: n}));
+    if (d.error){ setHTML("#slResult", `<div class="banner">${esc(d.error)}</div>`); return; }
+    setHTML("#slResult", `<pre class="logbox">${esc(d.text || "（这个范围内没有日志）")}</pre>`);
+  } catch(e){ setHTML("#slResult", `<div class="banner">${esc(e.message)}</div>`); }
+}
+$("#slRun").onclick = runSyslog;
+
+/* ---------------- 危险确认 ---------------- */
+let dgPending = null;
+function askDanger(title, desc, word, cb){
+  dgPending = cb;
+  $("#dgTitle").textContent = title;
+  $("#dgDesc").innerHTML = desc + `<br>请输入确认词 <code>${esc(word)}</code>：`;
+  $("#dgWord").value = "";
+  $("#dangerMask").classList.add("on");
+  setTimeout(()=> $("#dgWord").focus(), 60);
+}
+function closeDanger(){ $("#dangerMask").classList.remove("on"); dgPending = null; }
+$("#dgCancel").onclick = closeDanger;
+$("#dgWord").onkeydown = e => { if (e.key === "Enter") $("#dgOk").click(); };
+$("#dgOk").onclick = () => {
+  const cb = dgPending; closeDanger();
+  if (cb) cb();
+};
+
+/* ---------------- 演练页 ---------------- */
+async function loadDrill(){
+  try {
+    const [cs, st] = await Promise.all([api("/api/cases"), api("/api/case/status")]);
+    if (cs.error){ setHTML("#drillBanner", `<div class="banner">${esc(cs.error)}</div>`); return; }
+    const locked = cs.locked;
+    setHTML("#drillBanner", locked
+      ? `<div class="banner warn"><b>集群被占用</b>：检测到 .cluster-lock（${esc(cs.lock || "")}）。注入已禁用，避免和夜跑打架。</div>`
+      : "");
+    $("#drillMeta").textContent = locked ? "· 锁存在，注入禁用" : "· 可注入";
+    const rows = (cs.cases || []).map(c => `<tr>
+      <td class="mono">${c.id}</td>
+      <td class="hi">${esc(c.name)}</td>
+      <td>${esc(c.expect || "")}</td>
+      <td>${esc(c.action || "")}</td>
+      <td><button class="btn ghost" ${locked?"disabled":""}
+            onclick="injectCase('${esc(c.key)}','${esc(c.name)}')">注入</button></td>
+    </tr>`).join("");
+    setHTML("#dlCases", rows || `<tr><td colspan="5" class="empty">没有案例</td></tr>`);
+
+    if (st.error){ setHTML("#drillStatus", `<div class="banner">${esc(st.error)}</div>`); }
+    else {
+      const inj = st.injection || {};
+      const on = Object.entries(inj).flatMap(([app, pods]) =>
+        Object.entries(pods || {}).filter(([, v]) => {
+          const i = (v || {}).inject || {};
+          return (i.delay_ms || 0) > 0 || (i.error_rate || 0) > 0 || (i.leak_kb || 0) > 0;
+        }).map(([ip]) => `${app}@${ip}`));
+      const devs = st.deviations || [];
+      // 差异优先显示：K8s 级故障（镜像/探针/配置/选择器）不会体现在"应用内注入"里，
+      // 只列注入状态会让人以为"注入了没反应"（实测踩过）。
+      const devHtml = devs.map(d =>
+        `<span class="chip" style="border-color:rgba(245,185,66,.45);color:#ffd98a">
+           ${esc(d.field)}: <b>${esc(String(d.now))}</b>
+           <span style="color:var(--faint)">← 基线 ${esc(String(d.want))}</span></span>`).join("");
+      setHTML("#drillStatus", `
+        <div class="k">镜像</div><div class="mono">${esc(st.image || "?")}</div>
+        <div class="k">副本</div><div>${esc(st.replicas == null ? "?" : st.replicas)}</div>
+        <div class="k">应用内注入</div><div>${on.length ? `<span class="pill warn">${esc(on.join("、"))}</span>` : `<span class="pill ok">无</span>`}</div>
+        <div class="k">与基线差异</div><div>${
+          devs.length ? `<span class="pill warn">${devs.length} 处</span>` : `<span class="pill ok">一致</span>`}
+          ${devHtml ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">${devHtml}</div>` : ""}</div>
+        <div class="k">Pod</div><div class="mono">${esc((st.pods||[]).map(p => p[0] + " " + (p[1]||"") + " " + (p[2]||"")).join("；").slice(0,220))}</div>`);
+    }
+  } catch(e){ setHTML("#drillBanner", `<div class="banner">${esc(e.message)}</div>`); }
+}
+function injectCase(key, name){
+  askDanger("注入故障", `即将注入 <b>${esc(name)}</b>。会真的改集群，巡检可能同时生成计划。`,
+    "inject", async () => {
+      try {
+        const r = await api("/api/case/inject", {method:"POST",
+          body: JSON.stringify({key, confirm:"inject", auto_plan: true})});
+        if (!r.ok){ toast("注入失败：" + String(r.out||"").slice(0, 120), "bad"); }
+        else {
+          let msg = "已注入";
+          try {
+            const s = await api("/api/case/status");
+            const d = s.deviations || [];
+            if (d.length) msg = "已注入：" + d.map(x => x.field).join("、");
+          } catch(_) {}
+          toast(msg + "，正在诊断…", "ok");
+          waitAutoPlan();          // 等诊断出计划 → 变成待办
+        }
+        loadDrill();
+      } catch(e){ toast("失败：" + e.message, "bad"); }
+    });
+}
+$("#dlRefresh").onclick = loadDrill;
+$("#dlLoad").onclick = async () => {
+  try { const r = await api("/api/case/load", {method:"POST", body: JSON.stringify({n:12})});
+        toast(r.ok ? "已打 12 个请求" : "失败", r.ok?"ok":"bad"); }
+  catch(e){ toast("失败：" + e.message, "bad"); }
+};
+$("#dlReset").onclick = () => {
+  askDanger("还原环境", "把镜像/探针/配置/选择器/副本都还原到基线，并清掉应用内注入。",
+    "reset", async () => {
+      try { const r = await api("/api/case/reset", {method:"POST",
+              body: JSON.stringify({confirm:"reset"})});
+            toast(r.ok ? "已还原" : "还原失败", r.ok?"ok":"bad"); loadDrill(); }
+      catch(e){ toast("失败：" + e.message, "bad"); }
+    });
+};
+
+/* ---------------- 注入后等自动诊断出待办 ---------------- */
+let autoWaitTimer = null;
+function waitAutoPlan(){
+  if (autoWaitTimer) clearInterval(autoWaitTimer);
+  let ticks = 0;
+  autoWaitTimer = setInterval(async () => {
+    ticks++;
+    try {
+      const d = await api("/api/diag_state");
+      if (d.running){
+        if (ticks === 1) toast("诊断中（约 30~60 秒）…", "ok");
+        return;
+      }
+      clearInterval(autoWaitTimer); autoWaitTimer = null;
+      if (d.plan_id){
+        if (d.state === "pending"){
+          toast("已生成待办：" + String(d.plan_id).slice(-8) + "（" + (d.verdict||"") + "）", "ok");
+        } else {
+          toast("结论 " + (d.verdict||"") + " → " + (d.note || ("计划状态 " + d.state)), "ok");
+        }
+      } else if (d.error){
+        toast("诊断失败：" + String(d.error).slice(0, 100), "bad");
+      }
+      load();
+    } catch(e){ clearInterval(autoWaitTimer); autoWaitTimer = null; }
+  }, 3000);
+}
+
+/* ---------------- 运维页 ---------------- */
+function setOut(text){ const el = $("#opOut"); el.textContent = text; }
+async function loadOps(){
+  try {
+    const [w, nf, rb, ds] = await Promise.all([
+      api("/api/watch"), api("/api/notify"), api("/api/rbac"), api("/api/dirs")
+    ]);
+    const cards = [
+      ["巡检", w.active === "active" ? `<span class="pill ok">运行中</span>`
+              : (w.active === "inactive" ? `<span class="pill bad">已停用</span>`
+              : `<span class="pill dim">${esc(w.active||"?")}</span>`),
+        (w.cfg && w.cfg.interval)
+          ? `每 ${w.cfg.interval}s 看一次 · 确认期 ${w.cfg.wait_before_diag}s · 冷却 ${w.cfg.cooldown}s`
+          : (w.since ? `启动于 ${esc(String(w.since).slice(4,19))}` : "")],
+      ["通知渠道", (nf.channels && nf.channels.length)
+        ? `<span class="pill info">${esc(nf.channels.join("、"))}</span>`
+        : `<span class="pill warn">未配置</span>`,
+        (nf.recent && nf.recent[0]) ? `最近 ${esc(String(nf.recent[0].ts).slice(5,16))}` : "无记录"],
+      ["RBAC", rb.ok ? `<span class="pill ok">一致</span>` : `<span class="pill bad">有漂移</span>`,
+        rb.ok ? "声明=实际" : "见下方差异"],
+      ["集群锁", (w.locked) ? `<span class="pill warn">占用中</span>` : `<span class="pill ok">空闲</span>`,
+        w.locked ? "注入会禁用" : ""],
+    ];
+    setHTML("#opsCards", cards.map(([k,v,sub]) =>
+      `<div class="card stat"><h2>${k}</h2>${v}<div class="sub">${esc(sub)}</div></div>`).join(""));
+    if (rb.text) $("#rbacOut").textContent = rb.text;
+    else if (rb.error) $("#rbacOut").textContent = rb.error;
+    $("#rbacMeta").textContent = rb.ok ? "· 一致" : "· 有差异";
+    if (ds.items){
+      setHTML("#dirsOut", ds.items.map(([k,v]) =>
+        `<div class="k">${esc(k)}</div><div class="mono" style="font-size:11.5px;word-break:break-all">${esc(v)}</div>`).join(""));
+    }
+    if (w.tail && w.tail.length) setOut(w.tail.join("\n"));
+  } catch(e){ toast("读运维信息失败：" + e.message, "bad"); }
+}
+$("#opWatchRestart").onclick = () => {
+  askDanger("重启巡检", "重启后从 IDLE 开始，当前确认期/冷却会被清空。", "restart-watch", async () => {
+    try { const r = await api("/api/watch", {method:"POST",
+            body: JSON.stringify({action:"restart", confirm:"restart-watch"})});
+          toast("巡检已重启", "ok"); loadOps(); }
+    catch(e){ toast("失败：" + e.message, "bad"); }
+  });
+};
+$("#opWatchStop").onclick = () => {
+  askDanger("停用巡检", "<b style='color:var(--bad)'>停了就不会自动发现故障</b>，只在演示/调试时用。",
+    "stop-watch", async () => {
+    try { await api("/api/watch", {method:"POST",
+            body: JSON.stringify({action:"stop", confirm:"stop-watch"})});
+          toast("巡检已停用（记得回来开）", "bad"); loadOps(); }
+    catch(e){ toast("失败：" + e.message, "bad"); }
+  });
+};
+$("#opNotifyTest").onclick = () => {
+  askDanger("发测试推送", "会<b>真的</b>发一条到你的微信（pushplus）。", "test-notify", async () => {
+    try { await api("/api/notify/test", {method:"POST",
+            body: JSON.stringify({confirm:"test-notify"})});
+          toast("已发送，检查微信", "ok"); loadOps(); }
+    catch(e){ toast("失败：" + e.message, "bad"); }
+  });
+};
+$("#opProbe").onclick = async () => {
+  setOut("打探针中…");
+  try { const r = await api("/api/probe", {method:"POST", body: JSON.stringify({n:5})});
+        setOut(JSON.stringify(r.probe, null, 2)); }
+  catch(e){ setOut("失败：" + e.message); }
+};
+$("#opPlanFromRca").onclick = async () => {
+  setOut("用最近一次 RCA 出计划…");
+  try { const r = await api("/api/plan", {method:"POST", body: JSON.stringify({})});
+        setOut((r.out || "") + "\n\nplan_id: " + (r.plan_id || "（无）"));
+        if (r.plan_id) toast("已生成计划 " + String(r.plan_id).slice(-8), "ok");
+        load(); }
+  catch(e){ setOut("失败：" + e.message); }
+};
+
+/* ---------------- 动作 ---------------- */
+let current = null;
+function askApprove(id, verdict, code){
+  ensureWho(() => {
+    current = id;
+    $("#mTitle").textContent = "批准执行";
+    $("#mDesc").innerHTML = `结论 <b>${esc(verdict)}</b> · 计划 <code>${esc(id.slice(-12))}</code><br>
+      操作者 <b>${esc(WHO)}</b>，输入计划 ID 后 4 位以确认：`;
+    $("#mCode").value = ""; $("#mCode").placeholder = code;
+    $("#mask").classList.add("on");
+    setTimeout(()=> $("#mCode").focus(), 60);
+  });
+}
+function doCancel(id){
+  ensureWho(async () => {
+    try { await api("/api/cancel", {method:"POST", body: JSON.stringify({plan_id:id, who:WHO, why:"页面操作"})});
+          toast("已取消", "ok"); closeDrawer(); load(); }
+    catch(e){ toast("失败：" + e.message, "bad"); }
+  });
+}
+function doUndo(id){
+  ensureWho(async () => {
+    try { const r = await api("/api/undo", {method:"POST", body: JSON.stringify({plan_id:id})});
+          toast("已生成撤销计划 " + String(r.plan_id||"").slice(-8), "ok"); load(); }
+    catch(e){ toast("失败：" + e.message, "bad"); }
+  });
+}
+$("#mCancel").onclick = ()=> $("#mask").classList.remove("on");
+$("#mCode").onkeydown = e => { if (e.key === "Enter") $("#mOk").click(); };
+$("#mOk").onclick = async () => {
+  const code = $("#mCode").value.trim();
+  if (code.length !== 4){ toast("要输入后 4 位", "bad"); return; }
+  const only = $("#mOnlyApprove").checked;
+  try {
+    const r = await api("/api/approve", {method:"POST",
+      body: JSON.stringify({plan_id: current, code, who: WHO, execute: !only})});
+    $("#mask").classList.remove("on");
+    toast(r.note || (only ? "已批准（待执行）" : "已批准，正在执行"), "ok");
+    load(); if (current) openPlan(current).catch(()=>{});
+  } catch(e){ toast("失败：" + e.message, "bad"); }
+};
+
+/* ---- 拒绝：填理由 ---- */
+let rjTarget = null;
+function askReject(id, verdict){
+  ensureWho(() => {
+    rjTarget = id;
+    $("#rjTitle").textContent = "拒绝计划";
+    $("#rjDesc").innerHTML = `结论 <b>${esc(verdict)}</b> · 计划 <code>${esc(id.slice(-12))}</code><br>
+      拒绝要写明原因（会进审计）。`;
+    $("#rjWhy").value = "";
+    $("#rejectMask").classList.add("on");
+    setTimeout(()=> $("#rjWhy").focus(), 60);
+  });
+}
+function closeReject(){ $("#rejectMask").classList.remove("on"); rjTarget = null; }
+$("#rjCancel").onclick = closeReject;
+$("#rjWhy").onkeydown = e => { if (e.key === "Enter") $("#rjOk").click(); };
+$("#rjOk").onclick = async () => {
+  const why = ($("#rjWhy").value || "").trim();
+  if (!why){ toast("请写明拒绝原因（审计要留痕）", "bad"); return; }
+  try {
+    await api("/api/reject", {method:"POST",
+      body: JSON.stringify({plan_id: rjTarget, why, who: WHO})});
+    closeReject(); toast("已拒绝", "ok"); closeDrawer(); load();
+  } catch(e){ toast("失败：" + e.message, "bad"); }
+};
+
+/* ---- 执行 / 验证（异步，靠轮询看状态） ---- */
+function doRun(id){
+  ensureWho(async () => {
+    try { const r = await api("/api/run", {method:"POST", body: JSON.stringify({plan_id:id})});
+          toast(r.note || "已开始执行", "ok"); setTimeout(load, 1500); }
+    catch(e){ toast("失败：" + e.message, "bad"); }
+  });
+}
+function doVerify(id){
+  ensureWho(async () => {
+    try { const r = await api("/api/verify", {method:"POST", body: JSON.stringify({plan_id:id})});
+          toast(r.note || "稳态验证已开始", "ok"); }
+    catch(e){ toast("失败：" + e.message, "bad"); }
+  });
+}
+$("#btnDiag").onclick = async () => {
+  $("#btnDiag").disabled = true;
+  try {
+    const r = await api("/api/diagnose", {method:"POST", body: JSON.stringify({plan: true})});
+    toast(r.note || "已开始诊断", "ok");
+    waitAutoPlan();
+    setTimeout(load, 800);
+  } catch(e){ toast("失败：" + e.message, "bad"); }
+  finally { setTimeout(()=> $("#btnDiag").disabled = false, 3000); }
+};
+$("#btnStop").onclick = async () => {
+  try { await api("/api/stop-diagnosis", {method:"POST", body:"{}"});
+        toast("已发出叫停请求（下一步之前生效）", "ok"); }
+  catch(e){ toast("失败：" + e.message, "bad"); }
+};
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape"){ closeDrawer(); $("#mask").classList.remove("on"); closeWho();
+    closeReject(); $("#dangerMask").classList.remove("on"); }
+});
+
+/* ---------------- 刷新 ---------------- */
+let lastLoad = 0;
+async function load(){
+  if (curView !== "dashboard") return;
+  try {
+    const [st, pl, run] = await Promise.all([
+      api("/api/status"), api("/api/plans?tail=8"), api("/api/running")
+    ]);
+    renderStats(st, run); renderPlans(pl); setMode(!!run.running);
+    if (run.running){
+      const sm = await api("/api/stream");
+      appendSteps(sm.events || [], sm.file);
+    } else {
+      const inc = await api("/api/incidents?n=12");
+      renderEvents(inc.incidents || []);
+    }
+    lastLoad = Date.now();
+    $("#liveDot").style.background = "var(--ok)";
+  } catch(e){
+    $("#liveDot").style.background = "var(--bad)";
+    if (String(e.message).includes("401")){
+      setHTML("#stats", `<div class="card"><h2>需要令牌</h2>
+        <p style="color:var(--dim);font-size:13px">请用
+        <code style="font-family:var(--mono);color:var(--accent)">?t=&lt;token&gt;</code> 打开本页。</p></div>`);
+    }
+  }
+}
+setInterval(()=>{
+    const d = new Date();
+  const p2 = n => String(n).padStart(2, "0");
+  // 年月日 + 时分秒（原来只有时分秒，看不出是哪天）
+  $("#clock").textContent = d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" + p2(d.getDate())
+    + " " + p2(d.getHours()) + ":" + p2(d.getMinutes()) + ":" + p2(d.getSeconds());
+  if (lastLoad) $("#fresh").textContent = `· ${Math.round((Date.now()-lastLoad)/1000)}s 前更新`;
+}, 1000);
+route();
+setInterval(()=>{ if (document.visibilityState === "visible") load(); }, 2000);
+</script>
+</body>
+</html>

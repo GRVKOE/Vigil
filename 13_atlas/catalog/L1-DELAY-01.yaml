@@ -1,0 +1,44 @@
+# 应用内部固定延迟：进程内 sleep，网络与下游全部正常
+#
+# 判别关键在"慢的位置"：
+#   调用方看到 backend.call 很慢，但**后端自己的 span 也慢**（服务端耗时占比高），
+#   且网络侧无重传、无抖动、下游依赖分位正常 → 慢在应用内部，不是链路。
+#   这一格专门用来和「网络-延迟」对立（两者现象一样，证据相反）。
+id: L1-DELAY-01
+primitive: L1-RUNTIME-04
+layer: L1
+subdomain: RUNTIME
+title: 应用内固定等待（服务端 span 自身耗时抬升）
+difficulty: medium
+roles:
+  - service.frontend
+
+inject:
+  engine: app
+  kind: flag
+  spec:
+    enable: "{{params.flag_name}}"
+
+params:
+  flag_name: SLOW_MS
+  delay: "{{baseline.p99_x30}}"      # 相对基线，不写绝对毫秒
+
+expected:
+  primary: 整体变慢
+  acceptable:
+    - 整体变慢
+    - 少数慢请求
+    - 应用-连接池耗尽            # 若固定等待吃满了 worker，现象会靠近这一格
+  must_not:
+    - 未见异常
+    - 网络-丢包                  # 看不到重传，不能推给丢包
+
+evidence_assertions:
+  - "get_trace_detail: 服务端 span 自身耗时 ≈ 总耗时（网络占比很小）"
+  - "get_net.retrans_per_s 不抬升、RTT 正常（排除链路）"
+  - "get_backend_latency: 下游依赖分位正常（排除依赖劣化）"
+
+stages_s: [45, 110, 175, 240]
+note: |
+  实测：固定 350ms 注入后 p50 约 366ms、p99 约 497ms，四个阶段全对。
+  这一格与 L2-NET-01（出向延迟）是**同一现象、相反证据**的一对，必须成对验收。

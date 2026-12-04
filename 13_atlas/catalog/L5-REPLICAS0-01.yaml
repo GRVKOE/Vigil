@@ -1,0 +1,41 @@
+# 副本数被误设为 0：最"干净"的一次全停
+#
+# 这条是判据体系里的基准格：现象明确、证据唯一、没有歧义——
+#   副本 0 → 没有端点 → 请求连不上 → 应用与链路"什么都没有"（没有进程可看）。
+# 如果连这一格都判不对，说明工具或判据有结构性问题。
+id: L5-REPLICAS0-01
+primitive: L5-DRIFT-04
+layer: L5
+subdomain: DRIFT
+title: 副本数被改成 0（服务整体消失，无进程可观测）
+difficulty: easy
+roles:
+  - service.frontend
+
+inject:
+  engine: manifest
+  kind: Deployment
+  spec:
+    patch: "spec.replicas → 0"
+
+params: {}
+
+expected:
+  primary: 服务不可用-无副本
+  acceptable:
+    - 服务不可用-无副本
+    - 服务发现失效            # 端点被摘空，从调用方看一样
+  must_not:
+    - 未见异常
+    - 依赖劣化
+
+evidence_assertions:
+  - "get_deploy: spec.replicas=0（或 desired 0 而 observed 也 0）"
+  - "get_pods: 该工作负载的 Pod 一条都没有"
+  - "get_endpoints: 对应 Service 地址数 0；get_logs/get_traces 空——这不是盲区，是真的没有"
+
+stages_s: [45, 110, 175, 240]
+note: |
+  ⚠ 还原必须校验：把 replicas 从 0 改回 target 之后要等 rollout 完成，
+  否则下一场实验开局就是"服务不存在"，会把后面所有场次污染成同一个结论。
+  实测踩过一次（暗题还原漏了），整轮数据作废。

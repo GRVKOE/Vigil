@@ -1,0 +1,20 @@
+---
+# E1：ai-infer 出向延迟 200ms（有症状，性能类）
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: atlas-net-delay
+  namespace: aiops-v2
+spec:
+  action: delay
+  mode: all
+  selector:
+    namespaces: [aiops-v2]
+    labelSelectors:
+      app: ai-infer
+  delay:
+    latency: "200ms"
+    jitter: "20ms"
+    correlation: "100"
+  direction: to
+  duration: "6m"

@@ -1,0 +1,53 @@
+# L2-LINK-02 丢包 —— 场景化定义
+#
+# ⚠️ 这是当前判据**判不准**的一类（见 v3_network_acceptance.md F7）：
+#    宿主机 TCP 重传不含容器 netns，20% 丢包时宿主机重传仍是 0.01/s。
+#    场景先收录，标为 known_gap，等 Pod 级网络证据到位后再启用验收。
+id: L2-NET-02
+primitive: L2-LINK-02
+layer: L2
+subdomain: LINK
+title: 前端到后端丢包（TCP 重传掩盖，延迟只偶尔抬高）
+difficulty: hard
+roles:
+  - service.frontend
+  - service.backend
+
+inject:
+  engine: chaos-mesh
+  kind: NetworkChaos
+  spec:
+    action: loss
+    mode: all
+    direction: to
+    duration: "{{params.duration_s}}s"
+    target:
+      mode: all
+      selector:
+        roles: [service.backend]
+
+params:
+  loss_pct: 20
+  correlation: 50
+  duration_s: 300
+
+expected:
+  primary: 网络-丢包
+  acceptable:
+    - 网络-丢包
+    - 证据不足            # 看不见就诚实说看不见，这比编一个原因好
+  must_not:
+    - 未见异常            # 丢包确实存在，说"没异常"是错的
+    - 依赖劣化
+
+evidence_assertions:
+  - "get_net.retrans_per_s 明显抬升（**当前采集方式看不到，这是已知空白**）"
+  - "get_slow_traces: 尾部延迟出现 200ms 级台阶（TCP RTO）"
+  - "应用 5xx 不必然出现——丢包靠重传恢复时没有错误"
+
+stages_s: [60, 150, 240]
+known_gap: |
+  node-exporter 的 node_netstat_Tcp_RetransSegs 只统计宿主机 netns；
+  容器内进程的 TCP 重传发生在容器 netns，不计入。
+  实测：注入 20% 丢包期间 retrans_per_s 保持 0.01，系统据此判「网络-延迟」。
+  待补：eBPF（Tetragon）或应用侧重试/超时计数。

@@ -1,0 +1,46 @@
+# L2-DNS-02 DNS 返回错误 —— 场景化定义（角色层）
+#
+# 场景编号 L2-DNS-01 是场景库里的次序编号；它对应的原语是「DNS 返回错误」
+# （taxonomy 里 L2-DNS-01 是解析超时，两者机制不同：超时会挂住，错误会立刻返回）。
+id: L2-DNS-01
+primitive: L2-DNS-02
+layer: L2
+subdomain: DNS
+title: 集群 DNS 对目标域名一律返回错误
+difficulty: medium
+roles:
+  - service.frontend
+  - service.backend
+
+inject:
+  engine: chaos-mesh
+  kind: DNSChaos
+  spec:
+    action: error
+    mode: all
+    patterns: ["*"]
+    duration: "{{params.duration_s}}s"
+
+params:
+  duration_s: 300
+
+expected:
+  primary: DNS-解析失败
+  acceptable:
+    - DNS-解析失败
+    - 服务报错            # 老连接还能用、新解析失败 → 现象是 5xx，不是"慢"
+    - 证据不足
+  must_not:
+    - 未见异常
+
+evidence_assertions:
+  - "get_net.dns.qps / servfail 出现异常（CoreDNS 侧已接指标）"
+  - "应用日志出现 domain 解析失败 / no such host / i/o timeout 字样"
+  - "调用链里对后端的 span 直接报错，而不是耗时变长（区别于网络延迟）"
+
+stages_s: [45, 120, 200, 280]
+known_gap: |
+  实测这条场景**经常不显现**（4 个阶段只有 1 个判对）：应用用的是长连接/连接池，
+  DNS 只在建连那一刻解析一次；一旦连接已建好，DNS 坏掉对现有流量零影响。
+  要让它稳定显现，得同时制造"连接被断开 + 重连"，或把 duration 拉长到
+  连接池回收周期之后。这是场景设计问题，不是判据问题。

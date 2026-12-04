@@ -1,0 +1,19 @@
+---
+# 验收用：单 Pod 限额 2 核，2w×80% 只有 1.6 核打不满（2026-12-04 实测）
+# 这版 4 worker × 100% = 4 核需求 / 2 核限额 → 必然节流
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata:
+  name: acc-cpu-hard
+  namespace: aiops-v2
+spec:
+  mode: all
+  selector:
+    namespaces: [aiops-v2]
+    labelSelectors:
+      app: ai-infer
+  stressors:
+    cpu:
+      workers: 4
+      load: 100
+  duration: "4m"

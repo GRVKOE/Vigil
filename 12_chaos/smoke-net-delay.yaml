@@ -1,0 +1,22 @@
+---
+# 冒烟实验：给 ai-infer 的所有出向流量加 200ms 延迟
+# 目的：验证 chaos-daemon 能真正作用于 Pod 网络命名空间，且删除后能干净回收
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: smoke-net-delay
+  namespace: aiops-v2
+spec:
+  action: delay
+  mode: all
+  selector:
+    namespaces:
+      - aiops-v2
+    labelSelectors:
+      app: ai-infer
+  delay:
+    latency: "200ms"
+    jitter: "20ms"
+    correlation: "100"
+  direction: to
+  duration: "90s"

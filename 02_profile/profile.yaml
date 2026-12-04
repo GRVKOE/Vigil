@@ -1,0 +1,29 @@
+# 环境画像：这套系统盯哪个命名空间、哪些工作负载
+#
+# 换一个集群/应用，只改这一个文件；工具、动作、判据、看板都从这里读。
+# 位置：/root/aiops2/profile.yaml（或环境变量 AIOPS2_PROFILE 指定的路径）
+
+namespace: aiops-v2
+
+# 两个角色：frontend 是被观测的主服务，backend 是它的下游依赖
+workloads:
+  frontend:
+    app: ai-infer            # Deployment / Pod 名（label app=）
+    role: infer              # 指标里的 role label
+    service: ai-infer-nodeport   # 对外入口 Service（查端点用）
+  backend:
+    app: ai-backend
+    role: backend
+    service: ai-backend
+
+# 判据阈值（原来散在代码里）
+thresholds:
+  p99_ms: 400                # 前端 P99 报警阈值（基线 20~60ms）
+  p50_ms: 100
+  queue_depth: 20
+
+# 数据源地址（原来也是写死的）
+backends:
+  prometheus: http://192.168.2.128:30090
+  es: http://192.168.2.136:9200
+  es_index: k8s-logs-*

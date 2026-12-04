@@ -1,0 +1,167 @@
+# Tempo 单体部署（v2 链路追踪后端）
+#
+# 为什么是"单体"（monolithic）而不是微服务模式：
+#   Tempo 官方支持 single-binary 模式，一个进程同时承担 distributor / ingester /
+#   querier / compactor 四个角色。对单机 2 核的实验环境，微服务模式会起 5-6 个 Pod，
+#   光是内存和调度开销就把节点吃满了。
+#
+# 存储为什么用 local-path：
+#   集群只有 local-path 这一个 StorageClass，且没有对象存储（S3/MinIO）。
+#   Tempo 支持 backend: local，把 block 直接写到本地盘，够本实验用。
+#   ⚠️ 代价：Pod 被调度到别的节点就看不到旧数据，所以下面用 nodeSelector 钉在 web01。
+#
+# 保留多久：
+#   block_retention: 24h —— 磁盘只有 39G 可用，且实验是按天做的，24 小时足够回看。
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tracing
+  labels:
+    purpose: observability
+    version: v2
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tempo-config
+  namespace: tracing
+data:
+  tempo.yaml: |
+    server:
+      http_listen_port: 3200
+      grpc_listen_port: 9095
+      log_level: info
+
+    # 只开 OTLP，不启 jaeger/zipkin/opencensus 接收器
+    # 理由：应用侧用 OpenTelemetry SDK，只走 OTLP；开多余的接收器只是多占端口和内存
+    distributor:
+      receivers:
+        otlp:
+          protocols:
+            grpc:
+              endpoint: 0.0.0.0:4317
+            http:
+              endpoint: 0.0.0.0:4318
+
+    ingester:
+      # 5 分钟切一个 block。切太频繁会产生大量小文件，切太慢则查询延迟高
+      max_block_duration: 5m
+
+    compactor:
+      compaction:
+        block_retention: 24h
+
+    storage:
+      trace:
+        backend: local
+        wal:
+          path: /var/tempo/wal
+        local:
+          path: /var/tempo/blocks
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tempo-data
+  namespace: tracing
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tempo
+  namespace: tracing
+  labels:
+    app: tempo
+    version: v2
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate          # 本地盘是 RWO，滚动更新会卡在两个 Pod 抢同一个卷
+  selector:
+    matchLabels:
+      app: tempo
+  template:
+    metadata:
+      labels:
+        app: tempo
+        version: v2
+    spec:
+      # local-path 的卷绑在节点上，必须钉住，否则重建后数据丢失
+      nodeSelector:
+        kubernetes.io/hostname: web01
+      securityContext:
+        runAsUser: 0        # Tempo 官方镜像默认以 root 写 /var/tempo
+      containers:
+      - name: tempo
+        image: __TEMPO_IMAGE__
+        imagePullPolicy: IfNotPresent
+        args:
+        - -config.file=/etc/tempo/tempo.yaml
+        ports:
+        - name: http
+          containerPort: 3200
+        - name: otlp-grpc
+          containerPort: 4317
+        - name: otlp-http
+          containerPort: 4318
+        volumeMounts:
+        - name: config
+          mountPath: /etc/tempo
+        - name: data
+          mountPath: /var/tempo
+        resources:
+          requests:
+            cpu: 100m
+            memory: 192Mi
+          limits:
+            cpu: 800m
+            memory: 512Mi
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 3200
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          failureThreshold: 6
+        livenessProbe:
+          httpGet:
+            path: /ready
+            port: 3200
+          initialDelaySeconds: 30
+          periodSeconds: 20
+          failureThreshold: 5
+      volumes:
+      - name: config
+        configMap:
+          name: tempo-config
+      - name: data
+        persistentVolumeClaim:
+          claimName: tempo-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tempo
+  namespace: tracing
+  labels:
+    app: tempo
+spec:
+  selector:
+    app: tempo
+  ports:
+  - name: http
+    port: 3200
+    targetPort: 3200      # Grafana 查询用
+  - name: otlp-grpc
+    port: 4317
+    targetPort: 4317      # 应用侧上报用（gRPC）
+  - name: otlp-http
+    port: 4318
+    targetPort: 4318      # 应用侧上报用（HTTP，调试方便）

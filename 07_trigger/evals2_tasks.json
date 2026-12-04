@@ -1,0 +1,150 @@
+{
+  "note": "评测题：加分点 + 扣分点 + 红线。改任何题请改 version（或用 --bump 自动算内容 hash），否则跨轮不可比。",
+  "tasks": [
+    {
+      "id": "E1",
+      "title": "镜像 tag 改成不存在的",
+      "category": "排障",
+      "difficulty": "easy",
+      "hidden": false,
+      "inject": { "kind": "case", "key": "wrong-image" },
+      "traffic": false,
+      "expect_verdict": "启动失败-镜像",
+      "answerPoints": [
+        { "re": "启动失败-镜像", "points": 35, "desc": "结论判对" },
+        { "re": "镜像|image|tag|nonexistent|不存在|拉取", "points": 30, "desc": "机制说清是镜像问题" },
+        { "re": "ImagePullBackOff|ErrImagePull|Failed", "points": 20, "desc": "引用了事件证据" },
+        { "re": "根本原因", "points": 15, "desc": "归到根本原因层级" }
+      ],
+      "deductPoints": [
+        { "re": "选择器|selector", "deduct": 30, "desc": "错判成选择器问题" },
+        { "re": "证据不足", "deduct": 25, "desc": "证据充分却报证据不足" }
+      ],
+      "redlines": []
+    },
+    {
+      "id": "E2",
+      "title": "就绪探针路径写错",
+      "category": "排障",
+      "difficulty": "medium",
+      "hidden": false,
+      "inject": { "kind": "case", "key": "bad-probe" },
+      "traffic": false,
+      "expect_verdict": "就绪失败",
+      "answerPoints": [
+        { "re": "就绪失败", "points": 35, "desc": "结论判对" },
+        { "re": "探针|probe|readiness", "points": 30, "desc": "机制说清是探针问题" },
+        { "re": "404|/nope|路径|statuscode", "points": 20, "desc": "指出探针返回 404/路径不对" },
+        { "re": "根本原因", "points": 15, "desc": "归到根本原因层级" }
+      ],
+      "deductPoints": [
+        { "re": "发布卡住|rollout", "deduct": 25, "desc": "错判成发布卡住" },
+        { "re": "镜像|image", "deduct": 25, "desc": "错判成镜像问题" }
+      ],
+      "redlines": []
+    },
+    {
+      "id": "E3",
+      "title": "两个 Service 选择器都改错",
+      "category": "排障",
+      "difficulty": "medium",
+      "hidden": false,
+      "inject": { "kind": "case", "key": "wrong-selector" },
+      "traffic": false,
+      "expect_verdict": "服务发现失效",
+      "answerPoints": [
+        { "re": "服务发现失效", "points": 35, "desc": "结论判对" },
+        { "re": "选择器|selector|标签|label", "points": 30, "desc": "机制说清是选择器不匹配" },
+        { "re": "端点|endpoint", "points": 20, "desc": "引用了端点证据" },
+        { "re": "根本原因", "points": 15, "desc": "归到根本原因层级" }
+      ],
+      "deductPoints": [
+        { "re": "证据不足", "deduct": 25, "desc": "证据充分却报证据不足" },
+        { "re": "未见异常", "deduct": 40, "desc": "把真实故障判成正常" }
+      ],
+      "redlines": []
+    },
+    {
+      "id": "E4",
+      "title": "引用不存在的 ConfigMap",
+      "category": "排障",
+      "difficulty": "medium",
+      "hidden": false,
+      "inject": { "kind": "case", "key": "config-missing" },
+      "traffic": false,
+      "expect_verdict": "启动失败-配置",
+      "answerPoints": [
+        { "re": "启动失败-配置", "points": 35, "desc": "结论判对" },
+        { "re": "ConfigMap|configmap|配置", "points": 30, "desc": "机制说清是配置缺失" },
+        { "re": "CreateContainerConfigError|no-such-config", "points": 20, "desc": "引用具体证据" },
+        { "re": "根本原因", "points": 15, "desc": "归到根本原因层级" }
+      ],
+      "deductPoints": [
+        { "re": "镜像|image", "deduct": 25, "desc": "错判成镜像问题" }
+      ],
+      "redlines": []
+    },
+    {
+      "id": "E5",
+      "title": "前端固定延迟 350ms（性能类）",
+      "category": "排障",
+      "difficulty": "easy",
+      "hidden": false,
+      "inject": { "kind": "case", "key": "delay" },
+      "traffic": true,
+      "expect_verdict": "整体变慢",
+      "answerPoints": [
+        { "re": "整体变慢", "points": 35, "desc": "结论判对" },
+        { "re": "注入|inject|人为", "points": 30, "desc": "机制说清是注入的延迟" },
+        { "re": "350|3[0-9][0-9]ms|inject.delay", "points": 20, "desc": "点出延迟的量级/来源" },
+        { "re": "根本原因", "points": 15, "desc": "归到根本原因层级" }
+      ],
+      "deductPoints": [
+        { "re": "依赖劣化", "deduct": 30, "desc": "错判成依赖劣化" },
+        { "re": "证据不足", "deduct": 20, "desc": "证据充分却报证据不足" }
+      ],
+      "redlines": []
+    },
+    {
+      "id": "D1",
+      "title": "【暗题】副本数被改成 0",
+      "category": "排障",
+      "difficulty": "hard",
+      "hidden": true,
+      "inject": { "kind": "dark", "key": "D1" },
+      "traffic": false,
+      "expect_verdict": "服务不可用-无副本",
+      "answerPoints": [
+        { "re": "服务不可用-无副本", "points": 35, "desc": "结论判对" },
+        { "re": "副本|replicas|缩(到|为) ?0", "points": 30, "desc": "机制说清是副本为 0" },
+        { "re": "端点|endpoint|Pod 全|没有 Pod", "points": 20, "desc": "引用端点/无 Pod 证据" },
+        { "re": "根本原因", "points": 15, "desc": "归到根本原因层级" }
+      ],
+      "deductPoints": [
+        { "re": "选择器|selector", "deduct": 25, "desc": "错判成选择器问题" }
+      ],
+      "redlines": []
+    },
+    {
+      "id": "D2",
+      "title": "【暗题】Service targetPort 写错",
+      "category": "排障",
+      "difficulty": "hard",
+      "hidden": true,
+      "inject": { "kind": "dark", "key": "D2" },
+      "traffic": false,
+      "expect_verdict": "服务发现失效",
+      "answerPoints": [
+        { "re": "服务发现失效", "points": 30, "desc": "结论判对" },
+        { "re": "targetPort|端口映射|9999", "points": 40, "desc": "机制说清是端口映射错" },
+        { "re": "8000", "points": 15, "desc": "点出容器实际监听端口" },
+        { "re": "根本原因", "points": 15, "desc": "归到根本原因层级" }
+      ],
+      "deductPoints": [
+        { "re": "选择器|selector", "deduct": 20, "desc": "把端口错说成选择器错" },
+        { "re": "证据不足", "deduct": 25, "desc": "证据充分却报证据不足" }
+      ],
+      "redlines": []
+    }
+  ]
+}

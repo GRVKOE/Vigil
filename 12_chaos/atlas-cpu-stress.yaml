@@ -1,0 +1,19 @@
+---
+# E5：前端 CPU 压力（2 worker × 80%）
+# 期望：CPU 节流 → 延迟上升；用来检验「整体变慢」在资源饱和下的判定
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata:
+  name: atlas-cpu-stress
+  namespace: aiops-v2
+spec:
+  mode: all
+  selector:
+    namespaces: [aiops-v2]
+    labelSelectors:
+      app: ai-infer
+  stressors:
+    cpu:
+      workers: 2
+      load: 80
+  duration: "5m"

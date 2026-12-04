@@ -1,0 +1,25 @@
+---
+# E2：ai-infer → ai-backend 丢包 20%（有症状，错误/超时类）
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: atlas-net-loss
+  namespace: aiops-v2
+spec:
+  action: loss
+  mode: all
+  selector:
+    namespaces: [aiops-v2]
+    labelSelectors:
+      app: ai-infer
+  loss:
+    loss: "20"
+    correlation: "50"
+  direction: to
+  target:
+    mode: all
+    selector:
+      namespaces: [aiops-v2]
+      labelSelectors:
+        app: ai-backend
+  duration: "6m"

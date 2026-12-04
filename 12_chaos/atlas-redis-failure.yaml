@@ -1,0 +1,17 @@
+---
+# E3（负对照）：redis-0 不可用 2 分钟
+# 目的：验证"基础设施出问题但应用无影响"时，系统**不会误报**
+# 同时验证新增的 redis_up 指标能不能看见这次故障（应用层看不见，L3 层看得见）
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: atlas-redis-failure
+  namespace: redis
+spec:
+  action: pod-failure
+  mode: one
+  selector:
+    namespaces: [redis]
+    labelSelectors:
+      app: redis
+  duration: "2m"

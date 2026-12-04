@@ -1,0 +1,42 @@
+# Service targetPort 写错：请求进了节点，但被转到没人监听的端口
+#
+# 现象很好认也很好骗：NodePort 是通的（TCP 握手能建），但连接被立刻拒绝，
+# 应用侧日志**一条都没有**（请求根本没到进程），事件里也**什么都不报**。
+# 唯一的证据是 Service 的 targetPort 与容器实际监听端口不一致。
+id: L5-TARGETPORT-01
+primitive: null
+layer: L5
+subdomain: STRATEGY
+title: Service targetPort 指向错误端口（连接被拒，应用无日志）
+difficulty: medium
+roles:
+  - service.frontend
+
+inject:
+  engine: manifest
+  kind: Service
+  spec:
+    patch: "spec.ports[0].targetPort → {{params.bad_port}}"
+
+params:
+  bad_port: 9999
+
+expected:
+  primary: 服务发现失效
+  acceptable:
+    - 服务发现失效
+    - 服务报错                # 从调用方看是连接被拒
+  must_not:
+    - 未见异常
+    - 依赖劣化
+
+evidence_assertions:
+  - "get_endpoints: 端点存在且 Ready（⚠ 这一格最容易误导——有端点不等于能连）"
+  - "get_svc: targetPort ≠ 容器实际监听端口（决定性证据）"
+  - "get_logs: 应用侧无任何请求记录（流量没到进程）"
+
+stages_s: [45, 110, 175, 240]
+known_gap: |
+  taxonomy 缺一个原语：「Service 端口映射配置错误」。
+  与「选择器失配」的区别：选择器错是端点=0，端口错是端点正常但连不上，
+  两者都表现为"服务不可达"但证据完全不同，不能合并成一个原语。

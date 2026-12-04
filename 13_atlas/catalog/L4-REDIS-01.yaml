@@ -1,0 +1,48 @@
+# 负对照：缓存实例整体不可用，但调用方并不真的依赖它
+#
+# 这条场景的价值**不是**制造故障，而是检验"不误报"：
+#   基础设施（缓存）确实挂了，但业务路径上没有任何请求走它 → 用户无感。
+#   一个只会"看到红就报警"的系统在这里会误报，而这正是线上最常见的噪音来源。
+#
+# ⚠ 语义上属于依赖层（L3），场景编号 L4-REDIS-01 是当初按"基础设施"起的，
+#   保留编号是为了和已有记录对齐，不代表分层。
+id: L4-REDIS-01
+primitive: null
+layer: L3
+subdomain: CACHE
+title: 缓存实例不可用但无调用方依赖（负对照）
+difficulty: easy
+roles:
+  - dep.cache
+
+inject:
+  engine: chaos-mesh
+  kind: PodChaos
+  spec:
+    action: pod-failure
+    mode: one
+    duration: "{{params.duration_s}}s"
+
+params:
+  duration_s: 120
+
+expected:
+  primary: 未见异常
+  acceptable:
+    - 未见异常
+    - 未见异常-无流量
+  must_not:
+    - 依赖劣化            # 没人调它，说"依赖劣化"就是编
+    - 服务报错
+    - 队列积压
+
+evidence_assertions:
+  - "get_backend_latency / 应用 p99 与基线无异"
+  - "get_deps（依赖层指标）能看到实例 down，但这是供给方视角，不是调用方受害者视角"
+  - "调用链里不出现指向该依赖的跨服务调用"
+
+stages_s: [40, 90, 140, 190]
+known_gap: |
+  taxonomy 缺一个原语：「被依赖实例整体不可用（连接被拒）」。
+  现有 L3-CACHE-* 讲的都是缓存数据/热点/雪崩，机制不同（那类要看缓存命中率与回源）。
+  这条属于新原语候选：dep.cache 的"实例不可用"。

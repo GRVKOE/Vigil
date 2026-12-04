@@ -1,0 +1,42 @@
+# 内存 limit 压得太低：容器一启动就被 OOMKill，反复重启
+#
+# 判别关键不是"崩溃"这个结论，而是**为什么崩溃**：
+#   137 退出码 + last_terminated_reason=OOMKilled + 内存曲线贴着 limit，
+#   这三件事凑齐才能说"是内存上限太低"，而不是应用自己崩了。
+id: L5-OOM-01
+primitive: null
+layer: L5
+subdomain: DEPEND
+title: 内存 limit 低于实际用量（OOMKilled 循环）
+difficulty: medium
+roles:
+  - service.frontend
+
+inject:
+  engine: manifest
+  kind: Deployment
+  spec:
+    patch: "resources.limits.memory → {{params.mem_limit}}"
+
+params:
+  mem_limit: "{{baseline.mem_working_set_x0_3}}"    # 取实测工作集的 30%，必然不够
+
+expected:
+  primary: 启动失败-崩溃
+  acceptable:
+    - 启动失败-崩溃
+    - 启动失败-配置            # 有的系统会把限制配错归到配置类
+  must_not:
+    - 未见异常
+    - 依赖劣化
+
+evidence_assertions:
+  - "get_pods: last_terminated_reason=OOMKilled，last_exit_code=137，restarts 持续增长"
+  - "get_cpu/get_mem: 容器内存工作集贴着 limit（不是缓慢增长后爆，是一开始就顶格）"
+  - "get_logs: 没有应用侧异常栈（进程是被内核杀的，来不及打印）"
+
+stages_s: [45, 110, 175, 240]
+known_gap: |
+  taxonomy 缺一个原语：「资源 limit 配置低于实际需求」。现有 L1-RUNTIME-02（堆外内存溢出）
+  讲的是应用自己泄漏，机制不同：那是慢慢涨上去的，这是天生不够。
+  两者在证据上必须区分开（一条内存曲线斜率不同），否则会互相误判。

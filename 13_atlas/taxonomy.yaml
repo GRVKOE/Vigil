@@ -1,0 +1,228 @@
+# ============================================================================
+# 故障原语清单（taxonomy）—— atlas 的唯一真源
+#
+# 设计约束（防过拟合，见 README）：
+#   1. 这里**只允许出现角色名**，不允许出现任何真实集群的名字/IP/命名空间；
+#      真实映射写在 bindings/<env>.yaml，永不外发。
+#   2. 注入方式（inject）只有五种：
+#        chaos    = Chaos Mesh CRD
+#        manifest = 改 K8s 对象（我们现有的强项）
+#        app      = 应用内注入开关（需应用配合）
+#        manual   = 需要手工/脚本操作节点
+#        none     = 当前无法注入（只能 synthetic）
+#   3. evidence 用"来源.字段"的语义名，不是我们的工具名——
+#      换一套工具不该改这个文件。
+#   4. available 表示**我们现在的系统能不能看见**：
+#        true  = 现有证据源（指标/日志/链路/事件/拓扑）覆盖
+#        false = 需要新增证据源（这类先不训，先补工具）
+#   5. danger 表示对**自建集群**的危险度：high 的必须隔离演练。
+# ============================================================================
+version: 1
+taxonomy_version: v3-extended
+updated: 2026-12-01
+
+# 证据来源词汇表（lint 会校验 evidence 的前缀必须在这里）
+evidence_sources:
+  app.gc:            {desc: 运行时 GC 指标/日志,        available: false}
+  app.profile:       {desc: CPU/内存剖析（pprof/flame）, available: false}
+  app.trace:         {desc: 应用内部 span,               available: true}
+  app.log:           {desc: 结构化应用日志,              available: true}
+  app.metric:        {desc: 应用自定义指标（池大小等）,   available: partial}
+  k8s.pod:           {desc: Pod 状态/等待原因/退出码,     available: true}
+  k8s.event:         {desc: K8s 事件,                    available: true}
+  k8s.endpoint:      {desc: Service 端点/选择器,          available: true}
+  k8s.quota:         {desc: 配额与用量,                   available: false}
+  k8s.node:          {desc: 节点状态/资源/磁盘,           available: partial}
+  k8s.controlplane:  {desc: 控制面组件健康,               available: false}
+  k8s.runtime:       {desc: 容器运行时状态,               available: false}
+  sys.cpu:           {desc: 容器 CPU 用量/限额/节流（cadvisor）, available: true}
+  sys.net:           {desc: 宿主机 TCP 重传/建连/DNS（含 netns 盲区）, available: true}
+  net.transport:     {desc: 抓包/重传/RTT/连接状态,       available: false}
+  net.dns:           {desc: DNS 查询耗时与返回码,          available: false}
+  net.gateway:       {desc: 网关/QPS/状态码/上游健康,      available: partial}
+  dep.db:            {desc: 数据库会话/锁/慢查询,          available: false}
+  dep.cache:         {desc: 缓存命中/内存/慢日志,          available: false}
+  dep.mq:            {desc: 队列积压/消费延迟,             available: false}
+  dep.coord:         {desc: 分布式协调健康,               available: false}
+  deploy.revision:   {desc: 发布版本/revision/滚动状态,    available: true}
+  deploy.config:     {desc: 配置对象内容与差异,            available: partial}
+  cicd.pipeline:     {desc: 流水线结果/镜像构建,           available: false}
+
+layers:
+  # ==========================================================================
+  - id: L1
+    name: 应用/微服务
+    note: chaos 基本造不出来，靠应用内注入或故障开关；多数需要新证据源
+    subdomains:
+      - id: RUNTIME
+        name: 运行时
+        primitives:
+          - {id: L1-RUNTIME-01, name: 频繁 Full GC 停顿,        inject: app,    evidence: [app.gc, app.metric],   available: false, danger: low,  provenance: injected,  roles: [service.frontend]}
+          - {id: L1-RUNTIME-02, name: 堆外内存溢出,             inject: app,    evidence: [app.gc, k8s.pod],      available: false, danger: low,  provenance: injected,  roles: [service.frontend]}
+          - {id: L1-RUNTIME-03, name: 元空间打满,               inject: app,    evidence: [app.gc, k8s.event],    available: false, danger: low,  provenance: injected,  roles: [service.frontend]}
+          - {id: L1-RUNTIME-04, name: 事件循环/线程池阻塞,       inject: app,    evidence: [app.metric, app.log],  available: partial, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L1-RUNTIME-05, name: 工作线程池耗尽,            inject: app,    evidence: [app.metric, app.log],  available: false, danger: low,  provenance: injected,  roles: [service.frontend]}
+      - id: STATE
+        name: 配置与状态
+        primitives:
+          - {id: L1-STATE-01, name: 开关推错导致逻辑全乱,        inject: app,    evidence: [app.log, deploy.config], available: true, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L1-STATE-02, name: 本地缓存与分布式缓存不一致,   inject: app,    evidence: [app.log, dep.cache],     available: false, danger: low, provenance: injected, roles: [service.frontend, dep.cache]}
+          - {id: L1-STATE-03, name: 上下文/ThreadLocal 泄漏,      inject: app,    evidence: [app.metric, app.gc],     available: false, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L1-STATE-04, name: 凭证轮换后进程未重启,         inject: manifest, evidence: [app.log, deploy.revision], available: true, danger: low, provenance: injected, roles: [service.frontend]}
+      - id: LOGIC
+        name: 业务逻辑缺陷
+        primitives:
+          - {id: L1-LOGIC-01, name: N+1 数据库查询,             inject: app,    evidence: [dep.db, app.trace],     available: false, danger: low, provenance: injected, roles: [service.frontend, dep.db]}
+          - {id: L1-LOGIC-02, name: 大事务/长事务阻塞,           inject: app,    evidence: [dep.db, app.metric],    available: false, danger: low, provenance: injected, roles: [service.frontend, dep.db]}
+          - {id: L1-LOGIC-03, name: 大报文序列化卡死 CPU,        inject: app,    evidence: [app.profile, app.trace], available: false, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L1-LOGIC-04, name: 优雅退出缺失（preStop 未处理）, inject: manifest, evidence: [k8s.endpoint, app.log], available: true, danger: low, provenance: injected, roles: [service.frontend]}
+
+  # ==========================================================================
+  - id: L2
+    name: 网络与网关
+    note: chaos 的主场；但内核/链路类证据（重传、DNS、conntrack）我们现在没有
+    subdomains:
+      - id: KERNEL
+        name: 内核协议栈
+        primitives:
+          - {id: L2-KERNEL-01, name: SYN 队列溢出,               inject: manual, evidence: [net.transport, app.log], available: false, danger: medium, provenance: simulated, roles: [service.frontend]}
+          - {id: L2-KERNEL-02, name: TIME_WAIT 端口耗尽,         inject: manual, evidence: [net.transport, app.log], available: false, danger: medium, provenance: simulated, roles: [service.frontend]}
+          - {id: L2-KERNEL-03, name: TCP 重传风暴,               inject: chaos,  evidence: [net.transport, app.trace], available: false, danger: low, provenance: injected, roles: [service.frontend, service.backend]}
+          - {id: L2-KERNEL-04, name: conntrack 表满,             inject: manual, evidence: [net.transport, app.log], available: false, danger: medium, provenance: simulated, roles: [service.frontend]}
+      - id: DNS
+        name: DNS 与解析
+        primitives:
+          - {id: L2-DNS-01, name: DNS 解析超时,                  inject: chaos,  evidence: [net.dns, app.log, app.trace], available: true, danger: low, provenance: injected, roles: [dep.db, service.backend]}
+          - {id: L2-DNS-02, name: DNS 返回错误,                  inject: chaos,  evidence: [net.dns, app.log],      available: true, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L2-DNS-03, name: ndots 导致搜索域绕路,           inject: manifest, evidence: [net.dns, app.trace],   available: false, danger: low, provenance: injected, roles: [service.frontend]}
+      - id: GATEWAY
+        name: 网关/代理
+        primitives:
+          - {id: L2-GW-01, name: 网关连接池耗尽,                  inject: app,    evidence: [net.gateway, app.log],  available: partial, danger: low, provenance: injected, roles: [k8s.ingress]}
+          - {id: L2-GW-02, name: TLS 证书链不全或过期,            inject: manifest, evidence: [net.gateway, app.log], available: true, danger: low, provenance: injected, roles: [k8s.ingress]}
+          - {id: L2-GW-03, name: HTTP/2 队头阻塞,                 inject: manual, evidence: [net.gateway, app.trace], available: false, danger: low, provenance: simulated, roles: [k8s.ingress]}
+          - {id: L2-GW-04, name: 代理缓冲截断大响应,              inject: manual, evidence: [net.gateway, app.log],   available: false, danger: low, provenance: simulated, roles: [k8s.ingress]}
+          - {id: L2-GW-05, name: gRPC 超时与重试不匹配,           inject: app,    evidence: [app.trace, app.log],    available: true, danger: low, provenance: injected, roles: [service.frontend, service.backend]}
+      - id: LINK
+        name: 链路与 MTU
+        primitives:
+          - {id: L2-LINK-01, name: MTU 黑洞（小包通大包不通）,    inject: manual, evidence: [net.transport, app.log], available: false, danger: high, provenance: simulated, roles: [node.worker]}
+          - {id: L2-LINK-02, name: 跨节点丢包,                    inject: chaos,  evidence: [net.transport, app.trace], available: partial, danger: low, provenance: injected, roles: [service.frontend, service.backend]}
+          - {id: L2-LINK-03, name: 网络分区（双向不通）,           inject: chaos,  evidence: [net.transport, k8s.endpoint], available: false, danger: low, provenance: injected, roles: [service.frontend, dep.db]}
+          - {id: L2-LINK-04, name: 出向延迟（单向/双向）,          inject: chaos,  evidence: [app.trace, app.metric],  available: true, danger: low, provenance: injected, roles: [service.frontend]}
+
+  # ==========================================================================
+  - id: L3
+    name: 数据与中间件
+    note: 需要靶机（建议放集群外，更接近真实生产）；证据几乎全靠新工具
+    subdomains:
+      - id: DB
+        name: 关系型数据库
+        primitives:
+          - {id: L3-DB-01, name: 慢 SQL 导致连接池耗尽,           inject: manual, evidence: [dep.db, app.metric],   available: false, danger: low, provenance: simulated, roles: [dep.db, service.frontend]}
+          - {id: L3-DB-02, name: 元数据锁（MDL）阻塞,             inject: manual, evidence: [dep.db, app.log],      available: false, danger: low, provenance: simulated, roles: [dep.db]}
+          - {id: L3-DB-03, name: 间隙锁导致死锁,                  inject: manual, evidence: [dep.db, app.log],      available: false, danger: low, provenance: simulated, roles: [dep.db]}
+          - {id: L3-DB-04, name: 主从延迟放大读写不一致,          inject: manual, evidence: [dep.db, app.log],      available: false, danger: low, provenance: simulated, roles: [dep.db]}
+      - id: CACHE
+        name: 缓存
+        primitives:
+          - {id: L3-CACHE-01, name: 大 Key 阻塞主线程,            inject: manual, evidence: [dep.cache, app.log],   available: false, danger: low, provenance: simulated, roles: [dep.cache]}
+          - {id: L3-CACHE-02, name: 热 Key 打爆单节点,            inject: manual, evidence: [dep.cache, dep.db],    available: false, danger: low, provenance: simulated, roles: [dep.cache]}
+          - {id: L3-CACHE-03, name: 缓存雪崩（TTL 同时到期）,      inject: app,    evidence: [dep.cache, app.metric], available: false, danger: low, provenance: injected, roles: [dep.cache, dep.db]}
+          - {id: L3-CACHE-04, name: 缓存击穿（单热点失效）,        inject: app,    evidence: [dep.cache, dep.db],    available: false, danger: low, provenance: injected, roles: [dep.cache, dep.db]}
+          - {id: L3-CACHE-05, name: 内存淘汰触发频繁,             inject: manual, evidence: [dep.cache, app.metric], available: false, danger: low, provenance: simulated, roles: [dep.cache]}
+      - id: MQ
+        name: 消息队列
+        primitives:
+          - {id: L3-MQ-01, name: 消费组 Rebalance 风暴,           inject: manual, evidence: [dep.mq, app.log],      available: false, danger: low, provenance: simulated, roles: [dep.mq]}
+          - {id: L3-MQ-02, name: 消息积压打满磁盘,                inject: manual, evidence: [dep.mq, k8s.node],     available: false, danger: medium, provenance: simulated, roles: [dep.mq]}
+          - {id: L3-MQ-03, name: 死信队列堆积,                    inject: manual, evidence: [dep.mq, app.log],      available: false, danger: low, provenance: simulated, roles: [dep.mq]}
+          - {id: L3-MQ-04, name: 重复消费导致幂等失效,            inject: app,    evidence: [dep.mq, app.log],      available: false, danger: low, provenance: injected, roles: [dep.mq, service.worker]}
+      - id: COORD
+        name: 分布式协调
+        primitives:
+          - {id: L3-COORD-01, name: 选主超时,                     inject: manual, evidence: [dep.coord, k8s.controlplane], available: false, danger: high, provenance: synthetic, roles: [dep.coord]}
+          - {id: L3-COORD-02, name: 集群脑裂,                     inject: manual, evidence: [dep.coord, k8s.controlplane], available: false, danger: high, provenance: synthetic, roles: [dep.coord]}
+
+  # ==========================================================================
+  - id: L4
+    name: 基础设施与 K8s 平台
+    note: 控制面类（APIServer/Scheduler/etcd）会造成"自盲"，必须隔离演练
+    subdomains:
+      - id: SCHED
+        name: 调度与资源
+        primitives:
+          - {id: L4-SCHED-01, name: Pod Pending（资源不足）,       inject: manifest, evidence: [k8s.pod, k8s.event], available: true, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L4-SCHED-02, name: Pod Pending（亲和/污点冲突）, inject: manifest, evidence: [k8s.pod, k8s.event], available: true, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L4-SCHED-03, name: 节点资源压力驱逐,              inject: chaos,  evidence: [k8s.pod, k8s.node],  available: partial, danger: medium, provenance: injected, roles: [node.worker]}
+          - {id: L4-SCHED-04, name: CPU 限流（throttling）,        inject: chaos,  evidence: [app.metric, k8s.node], available: true, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L4-SCHED-05, name: 命名空间配额打满,              inject: manifest, evidence: [k8s.quota, k8s.event], available: false, danger: low, provenance: injected, roles: [service.frontend]}
+      - id: STORAGE
+        name: 存储与挂载
+        primitives:
+          - {id: L4-STORE-01, name: RWO 卷多节点挂载冲突,          inject: manifest, evidence: [k8s.pod, k8s.event], available: true, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L4-STORE-02, name: PVC 绑定死锁,                  inject: manifest, evidence: [k8s.pod, k8s.event], available: true, danger: low, provenance: injected, roles: [service.worker]}
+          - {id: L4-STORE-03, name: 网络存储挂载超时,              inject: manual, evidence: [k8s.pod, k8s.event],    available: true, danger: medium, provenance: simulated, roles: [service.worker]}
+          - {id: L4-STORE-04, name: 节点 inode 耗尽,               inject: manual, evidence: [k8s.node, k8s.event],  available: false, danger: high, provenance: simulated, roles: [node.worker]}
+          - {id: L4-STORE-05, name: 磁盘写满导致日志/镜像失败,      inject: manual, evidence: [k8s.node, k8s.event],  available: partial, danger: high, provenance: simulated, roles: [node.worker]}
+      - id: CONTROL
+        name: 控制面
+        primitives:
+          - {id: L4-CTRL-01, name: APIServer 假死,                 inject: manual, evidence: [k8s.controlplane],    available: false, danger: high, provenance: synthetic, roles: [k8s.apiserver]}
+          - {id: L4-CTRL-02, name: Scheduler 卡住,                 inject: manual, evidence: [k8s.controlplane, k8s.pod], available: false, danger: high, provenance: synthetic, roles: [k8s.scheduler]}
+          - {id: L4-CTRL-03, name: Kubelet 证书过期,               inject: manual, evidence: [k8s.node, k8s.controlplane], available: false, danger: high, provenance: synthetic, roles: [k8s.kubelet]}
+          - {id: L4-CTRL-04, name: 节点 NotReady（心跳丢失）,      inject: manual, evidence: [k8s.node, k8s.pod],   available: partial, danger: high, provenance: simulated, roles: [k8s.kubelet]}
+      - id: RUNTIME
+        name: 容器运行时
+        primitives:
+          - {id: L4-RT-01, name: 容器运行时进程异常,               inject: manual, evidence: [k8s.runtime, k8s.node], available: false, danger: high, provenance: simulated, roles: [k8s.runtime]}
+          - {id: L4-RT-02, name: 镜像拉取超时/失败,                inject: manifest, evidence: [k8s.pod, k8s.event], available: true, danger: low, provenance: injected, roles: [k8s.registry]}
+          - {id: L4-RT-03, name: 镜像仓库不可用,                   inject: manual, evidence: [k8s.pod, k8s.event],   available: true, danger: low, provenance: simulated, roles: [k8s.registry]}
+          - {id: L4-RT-04, name: 随机 Pod 被杀,                    inject: chaos,  evidence: [k8s.pod, k8s.event],    available: true, danger: low, provenance: injected, roles: [service.frontend]}
+
+  # ==========================================================================
+  - id: L5
+    name: 发布与 CI/CD
+    note: 我们最强的一层：全部可注入、且现有证据完全够用
+    subdomains:
+      - id: STRATEGY
+        name: 变更策略
+        primitives:
+          - {id: L5-STRAT-01, name: maxUnavailable 过大导致中断,   inject: manifest, evidence: [deploy.revision, k8s.endpoint], available: true, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L5-STRAT-02, name: 探针路径/阈值配置错,           inject: manifest, evidence: [k8s.event, deploy.revision],   available: true, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L5-STRAT-03, name: PDB 阻塞驱逐与滚更,            inject: manifest, evidence: [k8s.event, deploy.revision],   available: true, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L5-STRAT-04, name: 灰度比例错（新旧版本混合行为）, inject: manifest, evidence: [deploy.revision, app.log],      available: true, danger: low, provenance: injected, roles: [service.frontend]}
+      - id: DRIFT
+        name: 配置漂移
+        primitives:
+          - {id: L5-DRIFT-01, name: ConfigMap 被篡改（重启即崩）,  inject: manifest, evidence: [deploy.config, k8s.pod],       available: true, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L5-DRIFT-02, name: Secret 轮换未触发重启,         inject: manifest, evidence: [deploy.config, app.log],       available: true, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L5-DRIFT-03, name: 环境变量覆盖错,                inject: manifest, evidence: [deploy.revision, k8s.pod],     available: true, danger: low, provenance: injected, roles: [service.frontend]}
+          - {id: L5-DRIFT-04, name: 副本数被误设为 0,              inject: manifest, evidence: [k8s.pod, k8s.endpoint],        available: true, danger: low, provenance: injected, roles: [service.frontend]}
+      - id: IAC
+        name: 基础设施即代码
+        primitives:
+          - {id: L5-IAC-01, name: IaC 误删资源,                    inject: none,   evidence: [cicd.pipeline, deploy.revision], available: false, danger: low, provenance: synthetic, roles: [cicd.pipeline]}
+          - {id: L5-IAC-02, name: 脚本覆盖了错误配置,               inject: none,   evidence: [cicd.pipeline, deploy.config],   available: false, danger: low, provenance: synthetic, roles: [cicd.pipeline]}
+      - id: DEPEND
+        name: 依赖冲突
+        primitives:
+          - {id: L5-DEP-01, name: 基础镜像更新引入不兼容库,         inject: manifest, evidence: [deploy.revision, k8s.pod],    available: true, danger: low, provenance: injected, roles: [k8s.registry]}
+          - {id: L5-DEP-02, name: 依赖版本漂移（未锁版本）,         inject: manifest, evidence: [deploy.revision, app.log],    available: true, danger: low, provenance: injected, roles: [k8s.registry]}
+
+  # ==========================================================================
+  - id: L6
+    name: 组合与级联
+    note: 不穷举，用"从不同层各取一个 + 时间关系"生成
+    subdomains:
+      - id: COMPOSITE
+        name: 经典死局
+        primitives:
+          - {id: L6-COMP-01, name: 雪崩型（缓存雪崩+连接池+重试风暴）, inject: composite, evidence: [dep.cache, dep.db, app.log], available: partial, danger: low, provenance: injected, roles: [service.frontend, dep.cache, dep.db]}
+          - {id: L6-COMP-02, name: 死锁型（网络抖动+长超时+堆积）,      inject: composite, evidence: [net.transport, app.metric],  available: partial, danger: low, provenance: injected, roles: [service.frontend, service.backend]}
+          - {id: L6-COMP-03, name: 容量型（突发流量+扩容慢+驱逐）,      inject: composite, evidence: [deploy.revision, k8s.node],  available: partial, danger: medium, provenance: injected, roles: [service.frontend, node.worker]}
+
+# 组合规则：lint 会检查 composite 原语的 trigger 必须引用两个不同层的原语
+composite_rules:
+  ordering: [同时, A先B后, A持续期间B发生]
+  min_distinct_layers: 2

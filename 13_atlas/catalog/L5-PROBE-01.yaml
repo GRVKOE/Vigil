@@ -1,0 +1,42 @@
+# 就绪探针路径配错：Pod 永远不 Ready，端点被摘空
+#
+# 这是最能说明"四种证据全瞎"的一类之一：
+#   进程活着、日志正常、链路里根本没有请求（因为没有端点）、指标只有 0。
+#   唯一的证据是事件里反复出现的 Readiness probe failed: HTTP probe failed with statuscode: 404。
+id: L5-PROBE-01
+primitive: L5-STRAT-02
+layer: L5
+subdomain: STRATEGY
+title: 就绪探针路径写错（返回 404，Pod 永不就绪）
+difficulty: easy
+roles:
+  - service.frontend
+
+inject:
+  engine: manifest
+  kind: Deployment
+  spec:
+    patch: "readinessProbe.httpGet.path → {{params.bad_path}}"
+
+params:
+  bad_path: /readyz-does-not-exist
+
+expected:
+  primary: 就绪失败
+  acceptable:
+    - 就绪失败
+    - 发布卡住
+    - 服务发现失效            # 端点被摘空，从调用方看就是这个
+  must_not:
+    - 未见异常
+    - 依赖劣化
+
+evidence_assertions:
+  - "get_events: Unhealthy / Readiness probe failed ... statuscode: 404（这一条是决定性证据）"
+  - "get_pods: READY 0/1，restarts 不涨（不是崩溃）"
+  - "get_endpoints: 该 Service 端点数为 0，但命名空间里有 Running 的 Pod"
+
+stages_s: [45, 110, 175, 240]
+note: |
+  与「启动失败-崩溃」的区别：探针错不会重启（进程是好的），所以 restarts=0 是关键判别点。
+  这一条实测 8/8 全对，是判据体系里最稳的一格。

@@ -1,0 +1,47 @@
+# L2-LINK-04 出向延迟 —— 场景化定义（角色层，不含任何真实名）
+#
+# 为什么用相对值：写死 200ms 只能在"基线 30ms 左右"的环境里成立。
+# 这里用"基线 P99 的 3 倍"，换到慢环境也能造出同样量级的异常。
+id: L2-NET-01
+primitive: L2-LINK-04
+layer: L2
+subdomain: LINK
+title: 前端出向延迟（固定等待，重传不明显）
+difficulty: medium
+roles:
+  - service.frontend
+
+inject:
+  engine: chaos-mesh
+  kind: NetworkChaos
+  spec:
+    action: delay
+    mode: all
+    direction: to
+    duration: "{{params.duration_s}}s"
+
+params:
+  latency: "{{baseline.p99_x3}}"     # 如基线 p99=30ms → 90ms 量级
+  jitter_ratio: 0.1
+  duration_s: 180
+
+expected:
+  primary: 网络-延迟
+  acceptable:
+    - 网络-延迟
+  must_not:
+    - 未见异常
+    - 未见异常-无流量
+    - 依赖劣化            # 机制相近但处置方向相反：该查链路，不是查下游
+
+# 判定这类故障必须看见的三件事（缺一就别下结论）
+evidence_assertions:
+  - "get_trace_detail: caller 的 backend.call 远大于服务端 span 自身耗时"
+  - "get_net.retrans_per_s 不显著抬升（据此排除丢包）"
+  - "后端 get_backend_latency 自身分位正常"
+
+# 阶段采样点（秒）：一条路径要在多个时刻各判一次
+stages_s: [40, 100, 160]
+note: |
+  实测：2026-12-01 注入后 p99 从 ~10ms 抬到 575~626ms，判「网络-延迟」。
+  注意 direction=to 会把回程也延迟，所以实测抬升会大于注入值本身。

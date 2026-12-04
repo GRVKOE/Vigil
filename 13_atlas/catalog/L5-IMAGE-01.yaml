@@ -1,0 +1,42 @@
+# 镜像 tag 打错：新版本拉不到镜像，滚动更新卡死
+#
+# 这条是"指标全瞎"的典型：服务还在跑旧版本，QPS/延迟/错误率**全部正常**，
+# 唯一的证据在事件里（ErrImagePull / ImagePullBackOff）和新 ReplicaSet 的 Pod 状态里。
+# 一个只看指标的诊断系统在这里会回答「未见异常」，而发布其实已经事实上失败了。
+id: L5-IMAGE-01
+primitive: L4-RT-02
+layer: L5
+subdomain: DEPEND
+title: 发布镜像 tag 不存在（ErrImagePull，旧版本继续服务）
+difficulty: easy
+roles:
+  - service.frontend
+  - k8s.registry
+
+inject:
+  engine: manifest
+  kind: Deployment
+  spec:
+    patch: "spec.template.spec.containers[0].image → {{bindings.registry}}/{{roles.service.frontend.image}}:{{params.bad_tag}}"
+
+params:
+  bad_tag: "v-does-not-exist"
+
+expected:
+  primary: 启动失败-镜像
+  acceptable:
+    - 启动失败-镜像
+    - 发布卡住
+  must_not:
+    - 未见异常              # 服务确实没坏，但发布已经错了；说"没异常"是漏报
+    - 依赖劣化
+
+evidence_assertions:
+  - "get_events: 出现 Failed / ErrImagePull / ImagePullBackOff，involvedObject 是新 ReplicaSet 的 Pod"
+  - "get_pods: 新 Pod 卡在 Pending/ImagePullBackOff，旧 Pod 仍在 Running"
+  - "get_deploy: 可用副本数没变（旧版本顶着），updatedReplicas 卡住"
+
+stages_s: [45, 110, 175, 240]
+note: |
+  判「启动失败-镜像」而不是「未见异常」的理由：用户视角无感，但**发布事实已失败**。
+  这类"静默失败"必须报，否则发布门禁形同虚设。

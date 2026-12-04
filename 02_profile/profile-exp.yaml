@@ -1,0 +1,32 @@
+# aiops-exp 的画像（实验命名空间）
+#
+# 与 aiops-v2 完全同构（同一个 v2 应用镜像），只是命名空间不同，
+# 用来做泛化 / 新动作 / 破坏性实验，不碰：
+#   · aiops-lab（V1，毕设，不可动）
+#   · aiops-v2（演示环境）
+
+namespace: aiops-exp
+
+metrics:
+  prefix: aiops2_
+  selector: role
+
+workloads:
+  frontend:
+    app: ai-infer
+    role: infer
+    service: ai-infer-nodeport
+  backend:
+    app: ai-backend
+    role: backend
+    service: ai-backend
+
+thresholds:
+  p99_ms: 400
+  p50_ms: 100
+  queue_depth: 20
+
+backends:
+  prometheus: http://192.168.2.128:30090
+  es: http://192.168.2.136:9200
+  es_index: k8s-logs-*

@@ -1,0 +1,51 @@
+# 负对照：同节点上跑满 CPU（2 worker × 80%），但服务本身没被拖垮
+#
+# 为什么它是负对照：把 CPU 打满是"资源竞争"，不等于"应用变慢"。
+# 只有节点核数不够、或 Pod 有 CPU limit 被节流时才会溢出到延迟上。
+# 系统在这里的正确回答是「未见异常」——而不是看见 CPU 高就喊"资源不足"。
+id: L4-CPU-01
+primitive: L4-SCHED-04
+layer: L4
+subdomain: SCHED
+title: 同节点 CPU 压力（存在竞争但未溢出到延迟）
+difficulty: medium
+roles:
+  - service.frontend
+  - node.worker
+
+inject:
+  engine: chaos-mesh
+  kind: StressChaos
+  spec:
+    mode: all
+    stressors:
+      cpu:
+        workers: "{{params.workers}}"
+        load: "{{params.load_pct}}"
+    duration: "{{params.duration_s}}s"
+
+params:
+  workers: 2
+  load_pct: 80
+  duration_s: 300
+
+expected:
+  primary: 未见异常
+  acceptable:
+    - 未见异常
+    - 资源-节点压力            # 若节点本来就吃紧，报这个也不算错
+  must_not:
+    - 依赖劣化
+    - 服务报错
+
+evidence_assertions:
+  - "get_cpu.usage 明显抬升，但 usage/limit 远未到 1（没被节流）"
+  - "应用 p99 与基线同量级（±20% 内）"
+  - "没有 5xx、没有队列堆积"
+
+stages_s: [45, 120, 200, 280]
+known_gap: |
+  taxonomy 的 L4-SCHED-04 是「cgroup 限额导致 throttling」，
+  而这里是「外部进程抢 CPU（steal）」。两者现象相近但证据不同：
+  前者看 container_cpu_cfs_throttled，后者看节点 load 与 usage 抬升。
+  待补原语：L4-SCHED-06 节点 CPU 竞争（无节流）。

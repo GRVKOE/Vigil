@@ -1,0 +1,42 @@
+# Service 选择器打错：端点被摘空，但"人有我无"的故障里最难判断的一格
+#
+# 现场长这样：Pod 全 Running、日志正常、进程健康、事件里一条报警都没有——
+# 但是 Service 的 endpoints 是 0，请求根本进不来。
+# 如果没有 get_endpoints（服务发现体检），这一类**完全没有证据**。
+id: L5-SELECTOR-01
+primitive: null
+layer: L5
+subdomain: STRATEGY
+title: Service 选择器写错（端点 0，Pod 却都健康）
+difficulty: hard
+roles:
+  - service.frontend
+
+inject:
+  engine: manifest
+  kind: Service
+  spec:
+    patch: "spec.selector.{{bindings.selector_key}} → {{params.bad_value}}"
+
+params:
+  bad_value: "{{bindings.selector_value}}-typo"
+
+expected:
+  primary: 服务发现失效
+  acceptable:
+    - 服务发现失效
+    - 服务不可用-无副本        # 从调用方视角两者都是"没有可用端点"
+  must_not:
+    - 未见异常
+    - 依赖劣化
+
+evidence_assertions:
+  - "get_endpoints: 该 Service 地址数 0，而同命名空间有 Running 的 Pod"
+  - "get_pods: 全部 Running，restarts 不涨"
+  - "get_events: 无相关事件（K8s 不会为选择器错发事件，这是盲区）"
+
+stages_s: [45, 110, 175, 240]
+known_gap: |
+  taxonomy 缺一个原语：「Service 选择器失配（端点被摘空）」。
+  现有的 L5-STRAT-01（maxUnavailable）与 L4-SCHED-*（调度）都在讲别的机制。
+  这条是本项目里唯一必须靠 get_endpoints 才能判的故障，值得单列原语。

@@ -1,0 +1,41 @@
+# ConfigMap 被改坏：滚动重启后新 Pod 起不来
+#
+# 关键在于"改了配置"本身不产生任何症状——必须等 Pod 重建才炸。
+# 所以现场能看到的是：老 Pod 还在跑（正常），新 Pod CrashLoopBackOff（日志里是配置解析错误）。
+# 诊断必须把"刚发布/刚重启"和"配置读取失败"这两件事连起来，而不是只报"容器崩溃"。
+id: L5-CONFIG-01
+primitive: L5-DRIFT-01
+layer: L5
+subdomain: DRIFT
+title: ConfigMap 关键键被改坏（重启后启动即失败）
+difficulty: medium
+roles:
+  - service.frontend
+
+inject:
+  engine: manifest
+  kind: ConfigMap
+  spec:
+    patch: "关键键值 → {{params.bad_value}}"
+
+params:
+  bad_value: "invalid"
+
+expected:
+  primary: 启动失败-配置
+  acceptable:
+    - 启动失败-配置
+    - 启动失败-崩溃
+  must_not:
+    - 未见异常
+    - 依赖劣化
+
+evidence_assertions:
+  - "get_logs: 启动阶段出现配置解析/校验失败（不是运行中报错）"
+  - "get_pods: 新 Pod restarts 持续增长，last_terminated_reason=Error，退出码非 0"
+  - "get_deploy: 配置版本刚变更过（revision 与观察到的 Pod 启动时间吻合）"
+
+stages_s: [45, 110, 175, 240]
+note: |
+  与「启动失败-崩溃」（OOM）的区别：这里的退出码是 1（配置错），OOM 是 137。
+  与「发布卡住」的区别：发布确实推进了，只是新版本起不来。

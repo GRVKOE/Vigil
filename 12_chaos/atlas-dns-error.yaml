@@ -1,0 +1,18 @@
+---
+# E4：前端 DNS 解析失败（chaos-dns-server 拦截）
+# 期望：应用无法解析后端域名 → 5xx/超时；这是"DNS-解析失败"这一类唯一的实测来源
+apiVersion: chaos-mesh.org/v1alpha1
+kind: DNSChaos
+metadata:
+  name: atlas-dns-error
+  namespace: aiops-v2
+spec:
+  action: error
+  mode: all
+  selector:
+    namespaces: [aiops-v2]
+    labelSelectors:
+      app: ai-infer
+  patterns:
+    - "*"
+  duration: "5m"
