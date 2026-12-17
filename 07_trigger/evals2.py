@@ -164,6 +164,23 @@ def judge_text(out: dict) -> str:
     return "\n".join(parts)
 
 
+# 否定语境：扣分正则命中"N 个字前有否定词"时不算数。
+# 背景（2026-12-17 回归）：模型答对了，还在证据里写「（排除选择器错/无副本）」
+# 「故非选择器不匹配」，却被 "选择器|selector" 这条扣分正则命中 → 白扣 25 / 20 分。
+_NEGATION = re.compile(r"(不是|并非|排除|而不是|不属|不属于|非|无|没有|未)\s*$")
+_NEG_EN = re.compile(r"\b(?:not|no|without|isn.t|wasn.t|aren.t|rather\s+than|instead\s+of)\b[^.;,\n]{0,16}$", re.I)
+
+
+def _deduct_hits(pattern: str, text: str) -> bool:
+    """扣分用的匹配：跳过被否定的提及。"""
+    for m in re.finditer(pattern, text, re.I):
+        head = text[max(0, m.start() - 14):m.start()]
+        if _NEGATION.search(head) or _NEG_EN.search(head):
+            continue
+        return True
+    return False
+
+
 def score(t, out: dict):
     text = judge_text(out)
     got, hits, deducts, redline = 0, [], [], None
@@ -172,7 +189,7 @@ def score(t, out: dict):
             got += p["points"]
             hits.append({"desc": p["desc"], "points": p["points"]})
     for d in t.get("deductPoints") or []:
-        if re.search(d["re"], text, re.I):
+        if _deduct_hits(d["re"], text):
             got -= d["deduct"]
             deducts.append({"desc": d["desc"], "deduct": d["deduct"]})
     for r in t.get("redlines") or []:
